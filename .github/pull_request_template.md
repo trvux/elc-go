@@ -7,4 +7,5 @@ Closes #
 ## Đã kiểm
 <!-- Lệnh đã chạy và kết quả. -->
 
-## Rủi ro, chưa kiểm
+## Rủi ro
+<!-- Chỉ thứ không thể kiểm trước merge: vì sao, ai kiểm bằng cách nào. Không có thì ghi "Không". -->
