@@ -6,9 +6,12 @@ GO, WEB = "trvux/elc-go", "trvux/elc-temp"
 LAYERS = ["Database", "Go API", "Next router", "Trang, admin", "Server"]
 # mã bước: (tên, repo, issue, các tầng chạm tới)
 STEPS = {
-    "1.1": ("Go đẩy bảng định tuyến", GO, 44, ["Database", "Go API"]),
-    "1.2": ("Router, bản lưu đĩa", WEB, 65, ["Next router"]),
-    "1.3": ("Chỉ ghi log, so với nginx", WEB, 66, ["Next router", "Server"]),
+    "0.1": ("Go đẩy bảng redirect", GO, 44, ["Database", "Go API"]),
+    "0.2": ("Next nhận bảng, chỉ ghi log", WEB, 65, ["Next router"]),
+    "0.3": ("So redirect với nginx trên server", WEB, 66, ["Next router", "Server"]),
+    "1.1": ("Bảng đầy đủ, nhịp", GO, 49, ["Database", "Go API"]),
+    "1.2": ("Router đầy đủ, bản lưu đĩa", WEB, 73, ["Next router"]),
+    "1.3": ("So toàn bộ URL", WEB, 74, ["Next router", "Server"]),
     "1.4": ("Header, log, trang kiểm URL", WEB, 67, ["Next router", "Trang, admin"]),
     "1.5": ("Bật router, rút luật nginx", WEB, 68, ["Next router", "Server"]),
     "1.6": ("Xoá live.py, timer", WEB, 69, ["Server"]),
@@ -19,7 +22,7 @@ STEPS = {
 }
 # lát dọc: thứ người dùng nhận được, xuyên các tầng
 VERTICAL = [
-    ("Đổi nội dung thì URL đúng ngay", ["1.1", "1.2", "1.3", "1.5", "1.6"]),
+    ("Đổi nội dung thì URL đúng ngay", ["0.1", "0.2", "0.3", "1.1", "1.2", "1.3", "1.5", "1.6"]),
     ("Biết router đang làm gì, hỏng thì được báo", ["1.4", "1.10"]),
     ("Sửa redirect an toàn, quay lại được", ["1.7"]),
     ("Mở trang từ một bảng duy nhất", ["1.8", "1.9"]),
@@ -75,7 +78,7 @@ out.append("| **Xong theo tầng** | " + " | ".join(done([s for s in STEPS if l 
            + f" | **{done(list(STEPS))}** |")
 out += ["", "## Từng bước", "", "| Bước | Việc | Trạng thái |", "|---|---|---|"]
 out += [f"| {s} | {STEPS[s][0]} | {link(s)} |" for s in STEPS]
-out += ["", "Thứ tự: 1.1 đến 1.6, rồi 1.8, 1.9. 1.7 sau 1.5. 1.10 xong trước 1.5.", "",
+out += ["", "Thứ tự: 0.1 đến 0.3, rồi 1.1 đến 1.6, rồi 1.8, 1.9. 1.7 sau 1.5. 1.10 xong trước 1.5.", "",
         "## Toàn hệ thống", "", "| Lát | Phạm vi | Trạng thái |", "|---|---|---|"]
 out += [f"| {n} | {name} | {state} |" for n, name, state in SYSTEM]
 # chỉ thay phần giữa hai dấu mốc, giữ nguyên chữ người viết trong issue

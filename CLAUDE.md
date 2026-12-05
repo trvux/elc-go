@@ -11,12 +11,12 @@ Làm theo [CONTRIBUTING.md](CONTRIBUTING.md). Thêm:
 
 Áp dụng khi chạm tới slug, đường dẫn, redirect, 308/410, bảng `urls`, `slug_registry`, `proxy.ts`, route trong `app/`, trigger URL, nginx, `live.py`, sitemap, noindex.
 
-Đọc trước khi sửa: `docs/architecture/routing/` (thiết kế, hai ADR). Việc theo lát và tiến độ: trvux/elc-temp#64.
+Đọc trước khi sửa: `docs/architecture/routing/` (thiết kế, ba ADR; ADR 0003 sửa một phần thiết kế). Việc theo lát và tiến độ: trvux/elc-temp#64.
 
 1. Một nguồn sự thật: bảng `urls`. Không thêm danh sách URL hay redirect ở nơi khác.
-2. Trùng đường dẫn và đường dẫn dành riêng do database chặn; kiểm ở form hay API chỉ để báo sớm.
+2. Trùng đường dẫn giữa các nội dung do database chặn; route của code thắng trong Next (database không biết route của code). Kiểm ở form hay API chỉ để báo sớm.
 3. Đổi dữ liệu: trigger, `NOTIFY`, Go đẩy, Next giữ trong bộ nhớ. Không thêm script định kỳ hay timer.
-4. Hỏng thì dùng bản cuối, không hết hạn. Không có bảng thì cho đi tiếp, không trả 410.
+4. Hỏng thì dùng bản cuối, không hết hạn. Không có bảng thì cho đi tiếp, không trả 410. URL không có trong bảng: Next trả 404; 410 chỉ cho dòng `gone`.
 5. Mỗi quyết định giải thích được: header, log, trang kiểm URL.
 6. Đổi tiền tố hay route: kèm migration và redirect trong cùng thay đổi.
 
