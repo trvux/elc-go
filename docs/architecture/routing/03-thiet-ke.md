@@ -30,6 +30,7 @@ flowchart TD
 | Phần | Cơ chế |
 |---|---|
 | Nguồn sự thật | một bảng `urls` trong Postgres (thay cả `slug_registry`) |
+| Trang tĩnh | lấy từ manifest bản build, không ghi vào `urls` |
 | Báo đổi | trigger, `NOTIFY` |
 | Phát bảng | Go đẩy toàn bộ bảng qua kết nối giữ lâu, có nhịp |
 | Tra | bộ nhớ trong Next Proxy |
@@ -37,7 +38,7 @@ flowchart TD
 | Chặn bảng xấu | sai định dạng hoặc trùng đường dẫn thì từ chối |
 | Kiểm soát | trang trạng thái, kiểm URL, header, log, cảnh báo, nháp, phiên bản |
 
-Đã chốt thêm: loại và ID tới trang bằng rewrite; đường dẫn duy nhất do database chặn (ADR 0002). Bắt buộc tuân theo: mục "Định tuyến URL" trong `CLAUDE.md` của hai repo.
+Đã chốt thêm: trang tự tra loại và ID từ `urls` theo đường dẫn; đường dẫn duy nhất do database chặn (ADR 0002). Bắt buộc tuân theo: mục "Định tuyến URL" trong `CLAUDE.md` của hai repo.
 
 ## Quyết định cho một request
 1. Trang tĩnh, file `public/`, route metadata (lấy từ bản build) và đường dẫn hạ tầng: đi tiếp.
@@ -66,7 +67,7 @@ Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; m
 | Next khởi động lại, Go chết | nạp bản lưu trên đĩa |
 | Không có cả hai | cho mọi URL đi tiếp, báo động. **Không bao giờ 410 khi chưa có bảng** |
 | Bảng mới sai định dạng hoặc trùng đường dẫn | từ chối, giữ bản cũ, báo động |
-| Router có lỗi | công tắc `ROUTING=off`: đi tiếp hết |
+| Router có lỗi | công tắc `ROUTING=off`: đi tiếp hết; trang nội dung vẫn dựng được vì không cần router |
 
 308 trả `Cache-Control: public, max-age=300`: redirect sai sống tối đa 5 phút. 410 trả `no-store` như nay. 404 không được cache dài.
 

@@ -19,14 +19,14 @@ Làm **đường mỏng** trước (0.1 đến 0.3): chỉ redirect, đi hết d
 | 0.1 | elc-go | `GET /routing-stream` đẩy bảng redirect (`LISTEN/NOTIFY`) | kết nối nhận đủ redirect và bản mới khi đổi |
 | 0.2 | elc-temp | Next nhận bảng, chỉ ghi log quyết định 308 | log đúng, response không đổi |
 | 0.3 | elc-temp | Lên server, so redirect với nginx | không lệch ngoài danh sách đã duyệt |
-| 1.1 | elc-go | Bảng đầy đủ (live, redirect, gone, loại, ID), có nhịp | client 0.2 vẫn chạy, có nhịp |
+| 1.1 | elc-go | Bảng đầy đủ (live, redirect, gone), tự đánh dấu `gone` khi xoá, có nhịp | client 0.2 vẫn chạy, có nhịp |
 | 1.2 | elc-temp | Router đầy đủ: 410 cho dòng `gone`, watchdog, bản lưu đĩa, từ chối bảng sai định dạng | test từng luật và từng kiểu hỏng; chưa bật |
 | 1.3 | elc-temp | So toàn bộ URL và đường dẫn trong log | không lệch ngoài danh sách |
 | 1.4 | elc-temp | Kiểm soát: header, log, trang `/admin/routing`, ô kiểm URL | gõ một URL thấy kết quả và lý do |
-| 1.5 | elc-temp | Bật router, rút luật khỏi nginx | curl ma trận đúng; có đường quay lại đã thử |
+| 1.5 | elc-temp | Bật router, rút luật khỏi nginx | curl ma trận đúng; có đường quay lại đã thử; đã nạp URL cũ Googlebot còn gọi (duyệt trước) |
 | 1.6 | elc-temp | Xoá `live.py`, timer, file map; cập nhật docs | sau một tuần chạy yên |
 | 1.7 | cả hai | Redirect: nháp, đưa lên, lịch sử, khôi phục | xem trước được và khôi phục được một thay đổi sai |
-| 1.8 | cả hai | Chặn trùng slug trên `urls`; Next lấy loại và ID từ bảng định tuyến | trang dựng đúng mà không gọi `/slug-registry`; trùng slug bị từ chối |
+| 1.8 | cả hai | Chặn trùng đường dẫn trên `urls`; trang tự tra loại và ID từ `urls` qua Go | trang dựng đúng khi `ROUTING=off`, không gọi `/slug-registry`; trùng bị từ chối |
 | 1.9 | elc-go | Bỏ `slug_registry`: API, trigger, bảng | đã so hai nguồn, backup, chạy yên một tuần |
 | 1.10 | elc-go | Cảnh báo định tuyến qua email và Zalo | cố ý làm hỏng thì nhận được cả hai, hồi phục có tin báo |
 

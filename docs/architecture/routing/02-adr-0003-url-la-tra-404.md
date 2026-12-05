@@ -11,13 +11,15 @@ Thiết kế đã duyệt trả 410 cho mọi URL không có trong bảng, kế 
 3. Bỏ luật chữ hoa 410 (đi tiếp, Next trả 404).
 4. Router không cần danh sách trang tĩnh để cho qua, nhưng vẫn đọc trang tĩnh, file `public/`, route metadata từ bản build (không khai tay) để redirect và `gone` không đè lên chúng. Trang tĩnh thắng, ghi log một lần mỗi bản bảng, hiện ở `/admin/routing`. (Khác Vercel, giống `live.py` hiện nay.)
 5. PR CI so với `main` và in danh sách trang tĩnh bị mất. Job deploy, trước `rsync`, hỏi bảng `urls` trên server: trang bị mất nào chưa có redirect hoặc `gone` thì dừng deploy.
+6. Dựng trang không phụ thuộc router: trang tự tra `urls` theo đường dẫn (ADR 0002 đã sửa). Router chỉ quyết 308, 410, 404 ngắn.
+7. Trang tĩnh không ghi vào `urls`; deploy không ghi database. "Trang tĩnh" = mọi route trong manifest bản build trừ các route `[slug]` của nội dung, cộng file `public/`, route metadata và `/_next/`.
 
 ## Bù chỗ mất
 | Mất | Bù |
 |---|---|
 | Rác dò quét tới Next | Sau khi tra bảng (dòng trong `urls` luôn thắng), Proxy trả 404 `no-store`, không dựng trang, cho mẫu neo chặt (đuôi `.php`, `.env`, `/.git/`, đoạn đầu bắt đầu `wp-`); chừa `/.well-known/` và file khoá IndexNow. Kết quả giống Next tự trả nên không phải luật định tuyến. Test CI: mẫu không trúng route, file `public/` hay dòng nào trong bảng |
 | Nội dung bị xoá chỉ còn 404 | `elc_url_refresh` đổi theo **chuyển trạng thái**: đường dẫn đang `live`, `draft` hoặc `redirect` mà không còn gì trả lời (xoá mềm, xoá cứng, tắt hay xoá redirect) thành `gone`. Dòng `undecided` (đã hoàn tác) gọi lại vẫn `undecided`. Khôi phục, đăng lại tự về `live`. Gỡ đăng là `draft` (404), trừ khi còn `keep_gone` (410) |
-| URL cũ ngoài bảng đang 410 thành 404 | Nạp một lần vào `urls` dạng `gone` những đường dẫn Googlebot còn gọi. Googlebot kiểm bằng IP theo danh sách của Google; chuẩn hoá giống khoá tra; bỏ mẫu dò quét và đường dẫn trùng trang tĩnh; `ON CONFLICT DO NOTHING`; ghi nguồn vào `note`; đếm và duyệt trước khi nạp; file nạp không để trong repo. Phạm vi: **chưa chốt** (dưới tiền tố nội dung, hay cả nhóm khác) |
+| URL cũ ngoài bảng đang 410 thành 404 | Nạp một lần vào `urls` dạng `gone` những đường dẫn Googlebot còn gọi. Googlebot kiểm bằng IP theo danh sách của Google; chuẩn hoá giống khoá tra; bỏ mẫu dò quét và đường dẫn trùng trang tĩnh; `ON CONFLICT DO NOTHING`; ghi nguồn vào `note`; đếm và duyệt trước khi nạp; file nạp không để trong repo. Phạm vi: mọi đường dẫn Googlebot thật đã nhận 410, không giới hạn tiền tố; bỏ thêm đường dẫn router không thấy (matcher bỏ qua, `/_next/`) và đường dẫn trùng route bản build (kể cả `/api/*`, `/admin/*`). Dùng toàn bộ log nginx còn giữ, chạy ngay trước 1.5 |
 | Bỏ ngưỡng chống dữ liệu xấu | Database từ chối `INSERT`/`UPDATE` đặt `gone` hoặc `redirect` cho đường dẫn có nội dung đang đăng; Next từ chối bảng có đường dẫn trùng |
 
 ## Số đo trên production (2026-12-06, 15 ngày log nginx)
