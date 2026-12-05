@@ -5,7 +5,32 @@ on:
     branches: [main]
 
 jobs:
+  # Chốt chặn trước khi lên server: commit phải đến từ PR đã merge, và phải
+  # build/test qua. Job deploy không chạy nếu job này đỏ.
+  verify:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Require a merged pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/require-merged-pr.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test ./...
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
