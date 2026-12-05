@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -32,8 +33,18 @@ func resolveSearch(ctx context.Context, q searchQuerier, filter domain.ProductFi
 		return filter, nil
 	}
 
-	// The cleaned words, not the raw query: websearch reads a dash as "not".
-	args := []any{strings.Join(words, " ")}
+	args := []any{}
+	// The description query is built from the cleaned words, not the raw query
+	// (websearch reads a dash as "not"): all words, either size of "a|b".
+	textual := make([]string, len(words))
+	for i, w := range words {
+		either := []string{}
+		for _, part := range strings.Split(w, "|") {
+			args = append(args, part)
+			either = append(either, fmt.Sprintf("websearch_to_tsquery('simple', immutable_unaccent($%d))", len(args)))
+		}
+		textual[i] = "(" + strings.Join(either, " || ") + ")"
+	}
 	conds := make([]string, len(words))
 	for i, w := range words {
 		conds[i], args = searchWordCondition(w, len(args)+1, args)
@@ -58,8 +69,8 @@ SELECT id::text FROM strict
 UNION ALL
 SELECT id::text FROM s
 WHERE NOT EXISTS (SELECT 1 FROM strict)
-  AND search_vector @@ websearch_to_tsquery('simple', immutable_unaccent($1))`,
-		productJoin, strings.Join(scope, " AND "), strings.Join(conds, " AND ")), args...)
+  AND search_vector @@ (%s)`,
+		productJoin, strings.Join(scope, " AND "), strings.Join(conds, " AND "), strings.Join(textual, " && ")), args...)
 	if err != nil {
 		return filter, fmt.Errorf("product repository search: %w", err)
 	}
@@ -78,18 +89,51 @@ const minRunesForTypo = 5
 var (
 	decimalComma = regexp.MustCompile(`(\d),(\d)`)
 	horsepower   = regexp.MustCompile(`(?i)(\d) *(?:ngựa|ngua)`) // spoken "hp"
+	andAHalf     = regexp.MustCompile(`(?i)(^|[^\d.])(\d+)hp *(?:rưỡi|ruoi)`)
 	spacedUnit   = regexp.MustCompile(`(?i)(\d) +(hp|btu)\b`)
 	measure      = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(hp|btu)?$`)
 )
 
+// btu matches "12000btu", "12.000 BTU/h".
+var btu = regexp.MustCompile(`(?i)\b(\d{1,3})[.,]?(\d{3}) *btu(?: */ *hr?)?\b`)
+
+// btuSizes maps cooling capacity to the horsepower in product names: each entry
+// covers the BTU/h above the previous one. Boundaries follow Daikin's FY26
+// dealer pricelist and the catalog; where two sizes share a capacity, both.
+var btuSizes = []struct {
+	upTo int
+	hp   string
+}{
+	{10000, "1hp"}, {14000, "1.5hp"}, {19000, "2hp"}, {23000, "2.5hp"}, {25000, "2.5hp|3hp"},
+	{28000, "3hp"}, {32000, "3.5hp"}, {38000, "4hp"}, {44000, "4.5hp|5hp"}, {50000, "5hp|5.5hp"},
+}
+
+// btuToHP leaves anything outside household sizes as typed.
+func btuToHP(match string) string {
+	m := btu.FindStringSubmatch(match)
+	n, _ := strconv.Atoi(m[1] + m[2])
+	if n >= 7000 {
+		for _, size := range btuSizes {
+			if n <= size.upTo {
+				return size.hp
+			}
+		}
+	}
+	return m[1] + m[2] + "btu"
+}
+
 // searchWords splits a query, reading "1,5 HP" and "1,5 ngựa" as the single word "1.5HP".
 func searchWords(query string) []string {
+	query = btu.ReplaceAllStringFunc(query, btuToHP)
 	query = horsepower.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "${1}hp")
 	query = spacedUnit.ReplaceAllString(query, "$1$2")
+	query = andAHalf.ReplaceAllString(query, "${1}${2}.5hp")
 	words := []string{}
 	for _, w := range strings.Fields(query) {
 		notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) }
-		if w = strings.TrimFunc(w, notWord); w != "" {
+		// A mark alone (an emoji's variation selector) is not a word.
+		hasText := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+		if w = strings.TrimFunc(w, notWord); strings.IndexFunc(w, hasText) >= 0 {
 			words = append(words, w)
 		}
 	}
@@ -98,6 +142,12 @@ func searchWords(query string) []string {
 
 // searchWordCondition requires word w, bound as $n, to be in searchText.
 func searchWordCondition(w string, n int, args []any) (string, []any) {
+	// "2.5hp|3hp", from a BTU figure: either size.
+	if a, b, found := strings.Cut(w, "|"); found && measure.MatchString(a) && measure.MatchString(b) {
+		first, args := searchWordCondition(a, n, args)
+		second, args := searchWordCondition(b, n+1, args)
+		return "(" + first + " OR " + second + ")", args
+	}
 	if m := measure.FindStringSubmatch(w); m != nil {
 		// The whole number: 1.5hp is not 11.5hp, 2 is not 2.5.
 		pattern := `(^|[^0-9.])` + regexp.QuoteMeta(m[1])
