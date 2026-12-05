@@ -16,7 +16,7 @@ Làm theo [CONTRIBUTING.md](CONTRIBUTING.md). Thêm:
 1. Một nguồn sự thật: bảng `urls`. Không thêm danh sách URL hay redirect ở nơi khác.
 2. Trùng đường dẫn giữa các nội dung do database chặn; route của code thắng trong Next (database không biết route của code). Kiểm ở form hay API chỉ để báo sớm.
 3. Đổi dữ liệu: trigger, `NOTIFY`, Go đẩy, Next giữ trong bộ nhớ. Không thêm script định kỳ hay timer.
-4. Hỏng thì dùng bản cuối, không hết hạn. Không có bảng thì cho đi tiếp, không trả 410. URL không có trong bảng: Next trả 404; 410 chỉ cho dòng `gone`.
+4. Hỏng thì dùng bản cuối, không hết hạn. Không có bảng thì cho đi tiếp, không trả 410. URL không có trong bảng: Next trả 404; 410 chỉ cho dòng `gone`, hoặc `draft` còn `keep_gone`.
 5. Mỗi quyết định giải thích được: header, log, trang kiểm URL.
 6. Đổi tiền tố hay route: kèm migration và redirect trong cùng thay đổi.
 
