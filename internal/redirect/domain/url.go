@@ -82,5 +82,6 @@ type URLPage struct {
 type URLRepository interface {
 	ListURLs(ctx context.Context, filter URLFilter) (*URLPage, error)
 	// Decide applies the rule in Decide to the stored row atomically.
+	// An empty note keeps the stored one.
 	Decide(ctx context.Context, path string, d Decision, note string) (*URL, error)
 }

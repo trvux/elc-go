@@ -91,7 +91,7 @@ func (r *PostgresRepository) Decide(ctx context.Context, path string, d domain.D
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx,
-		"UPDATE urls SET status = $2, keep_gone = $3, note = $4, changed_at = now() WHERE path = $1",
+		"UPDATE urls SET status = $2, keep_gone = $3, note = COALESCE(NULLIF($4, ''), note), changed_at = now() WHERE path = $1",
 		path, string(status), keepGone, note); err != nil {
 		return nil, fmt.Errorf("url repository decide write: %w", err)
 	}
