@@ -234,6 +234,7 @@ func main() {
 	redirectHandler := redirectpresentation.NewHandler(redirectRepo)
 	redirectpresentation.RegisterRoutes(router, redirectHandler, tokenIssuer)
 	redirectpresentation.RegisterURLRoutes(router, redirectpresentation.NewURLHandler(redirectRepo), tokenIssuer)
+	redirectpresentation.RegisterSitemapRoutes(router, redirectpresentation.NewSitemapHandler(redirectRepo))
 
 	eventRepo := eventinfra.NewPostgresEventRepository(pool)
 	eventHandler := eventpresentation.NewEventHandler(eventRepo)
