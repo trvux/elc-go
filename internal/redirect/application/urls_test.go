@@ -2,8 +2,11 @@ package application
 
 import (
 	"context"
+	"errors"
+	"math"
 	"testing"
 
+	"github.com/trvux/elc-go/internal/platform/apperr"
 	"github.com/trvux/elc-go/internal/redirect/domain"
 )
 
@@ -42,13 +45,45 @@ func TestListURLs_RejectsUnknownStatus(t *testing.T) {
 	}
 }
 
-func TestDecideURL_NormalizesPathAndNote(t *testing.T) {
+// The ledger stores paths verbatim, so trimming or normalizing one could hit another row.
+func TestDecideURL_KeepsPathVerbatimAndTrimsNote(t *testing.T) {
+	for _, path := range []string{"/a ", "/t/", "//lead", "/q?x", "/p%41", "/sp ace"} {
+		repo := &fakeURLRepository{}
+		if _, err := DecideURL(context.Background(), repo, path, domain.DecisionGone, "  x  "); err != nil {
+			t.Errorf("%q: %v", path, err)
+		}
+		if repo.path != path || repo.note != "x" {
+			t.Errorf("%q: got path=%q note=%q", path, repo.path, repo.note)
+		}
+	}
+}
+
+func TestURLs_RejectUnstorableText(t *testing.T) {
+	ctx := context.Background()
+	for _, bad := range []string{"/a\x00", "/a\xff"} {
+		repo := &fakeURLRepository{}
+		_, errSearch := ListURLs(ctx, repo, "", bad, 1)
+		_, errPath := DecideURL(ctx, repo, bad, domain.DecisionGone, "")
+		_, errNote := DecideURL(ctx, repo, "/a", domain.DecisionGone, bad)
+		for _, err := range []error{errSearch, errPath, errNote} {
+			var appErr *apperr.AppError
+			if !errors.As(err, &appErr) {
+				t.Errorf("%q: want a validation error, got %v", bad, err)
+			}
+		}
+		if repo.decideCalls != 0 {
+			t.Errorf("%q: reached the repository", bad)
+		}
+	}
+}
+
+func TestListURLs_HugePageDoesNotOverflow(t *testing.T) {
 	repo := &fakeURLRepository{}
-	if _, err := DecideURL(context.Background(), repo, "https://dienmayelc.com.vn/a/", domain.DecisionGone, "  x  "); err != nil {
+	if _, err := ListURLs(context.Background(), repo, "", "", math.MaxInt); err != nil {
 		t.Fatal(err)
 	}
-	if repo.path != "/a" || repo.note != "x" {
-		t.Errorf("got path=%q note=%q", repo.path, repo.note)
+	if repo.filter.Offset <= 0 {
+		t.Errorf("offset=%d", repo.filter.Offset)
 	}
 }
 
