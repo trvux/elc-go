@@ -101,6 +101,8 @@ jobs:
           script: |
             set -e
             cd /var/www/elc-go
+            # File chua secret: khoa quyen truoc khi ghi.
+            touch .env && chmod 600 .env
             cat > .env <<EOF
             ENV=production
             PORT=8090
