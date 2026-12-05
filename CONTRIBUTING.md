@@ -69,6 +69,16 @@ GitHub gói Free không bảo vệ được `main` của repo private, nên có 
 
 Hai lớp này chặn nhầm lẫn, không chặn được người cố tình lách.
 
+### Deploy bị chặn vì có commit đẩy thẳng
+
+Mọi lần deploy sau đó đều đỏ, kể cả khi đã revert, vì commit vẫn nằm trong lịch sử. Cách gỡ:
+
+1. Đọc commit mà log của `verify` nêu tên. Nội dung sai thì revert bằng một PR và merge trước.
+2. Vào Actions → Deploy to VPS → Run workflow trên `main`. Lần chạy tay này không kiểm PR.
+3. Sau khi nó xanh, các PR tiếp theo deploy bình thường.
+
+Chỉ chạy tay khi đã đọc hết những gì sắp lên server.
+
 ## Rollback
 
 Revert PR bằng một PR mới rồi merge. Migration phải tương thích ngược để bản cũ chạy được trên schema mới.
