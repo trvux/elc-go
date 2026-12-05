@@ -1,23 +1,24 @@
 # ADR 0003: URL lạ trả 404, chỉ 410 khi được đánh dấu gỡ
 
-Ngày 2026-12-06. Trạng thái: **chờ chủ dự án duyệt**. Sửa một phần `03-thiet-ke.md`.
+Ngày 2026-12-06. Trạng thái: **đã duyệt 2026-12-06** (chủ dự án giao agent duyệt độc lập; bản này đã gồm các sửa của lượt duyệt). Sửa một phần `03-thiet-ke.md`.
 
 ## Bối cảnh
 Thiết kế đã duyệt trả 410 cho mọi URL không có trong bảng, kế thừa `live.py`. Vì vậy bảng thiếu dòng là trang đang bán bị 410, và phải có ngưỡng 300 / 85% để đỡ. Chủ dự án chọn đi theo cơ chế Vercel: URL lạ do Next trả 404; docs redirect của Vercel không mô tả ngưỡng nào.
 
 ## Quyết định
-1. Router quyết: redirect → 308; dòng `gone` → 410; **còn lại đi tiếp**, Next trả 404.
-2. Bỏ ngưỡng 300 / 85%. Vẫn giữ: bảng sai định dạng thì từ chối; chưa có bảng thì đi tiếp.
+1. Router quyết theo thứ tự: trang tĩnh, file `public/`, route metadata của bản build → đi tiếp; redirect → 308; dòng `gone`, hoặc `draft` còn `keep_gone` → 410; mẫu dò quét → 404 ngắn; còn lại đi tiếp, Next trả 404. Khoá tra: giải mã `%XX` theo từng đoạn (không giải `%2F`), chuẩn NFC, bỏ `/` cuối, bỏ query. `/x.md` tra theo `/x`.
+2. Bỏ ngưỡng 300 / 85%. Vẫn giữ: bảng sai định dạng hoặc có đường dẫn trùng thì từ chối; chưa có bảng thì đi tiếp.
 3. Bỏ luật chữ hoa 410 (đi tiếp, Next trả 404).
-4. Router không cần biết trang tĩnh để cho qua. Redirect hoặc `gone` trùng trang tĩnh: trang tĩnh thắng, ghi log.
-5. Giữ CI: trang tĩnh biến mất mà không kèm redirect hoặc `gone` thì đỏ.
+4. Router không cần danh sách trang tĩnh để cho qua, nhưng vẫn đọc trang tĩnh, file `public/`, route metadata từ bản build (không khai tay) để redirect và `gone` không đè lên chúng. Trang tĩnh thắng, ghi log một lần mỗi bản bảng, hiện ở `/admin/routing`. (Khác Vercel, giống `live.py` hiện nay.)
+5. PR CI so với `main` và in danh sách trang tĩnh bị mất. Job deploy, trước `rsync`, hỏi bảng `urls` trên server: trang bị mất nào chưa có redirect hoặc `gone` thì dừng deploy.
 
 ## Bù chỗ mất
 | Mất | Bù |
 |---|---|
-| Rác dò quét tới Next | Proxy trả 404 ngắn, không dựng trang, cho mẫu dò quét (`.php`, `.env`, `wp-`...). Đây là luật mẫu như Vercel Firewall, không phải danh sách URL |
-| Nội dung bị xoá chỉ còn 404 | Từ nay xoá nội dung mà không có redirect thì database tự đánh dấu `gone` (trước: chờ người quyết). Hoàn tác được ở admin |
-| URL cũ ngoài bảng đang 410 sẽ thành 404 | Nạp một lần vào `urls` dạng `gone` những đường dẫn dưới tiền tố nội dung mà Googlebot còn gọi (đếm và duyệt trước khi nạp) |
+| Rác dò quét tới Next | Sau khi tra bảng (dòng trong `urls` luôn thắng), Proxy trả 404 `no-store`, không dựng trang, cho mẫu neo chặt (đuôi `.php`, `.env`, `/.git/`, đoạn đầu bắt đầu `wp-`); chừa `/.well-known/` và file khoá IndexNow. Kết quả giống Next tự trả nên không phải luật định tuyến. Test CI: mẫu không trúng route, file `public/` hay dòng nào trong bảng |
+| Nội dung bị xoá chỉ còn 404 | `elc_url_refresh` đổi theo **chuyển trạng thái**: đường dẫn đang `live`, `draft` hoặc `redirect` mà không còn gì trả lời (xoá mềm, xoá cứng, tắt hay xoá redirect) thành `gone`. Dòng `undecided` (đã hoàn tác) gọi lại vẫn `undecided`. Khôi phục, đăng lại tự về `live`. Gỡ đăng là `draft` (404), trừ khi còn `keep_gone` (410) |
+| URL cũ ngoài bảng đang 410 thành 404 | Nạp một lần vào `urls` dạng `gone` những đường dẫn Googlebot còn gọi. Googlebot kiểm bằng IP theo danh sách của Google; chuẩn hoá giống khoá tra; bỏ mẫu dò quét và đường dẫn trùng trang tĩnh; `ON CONFLICT DO NOTHING`; ghi nguồn vào `note`; đếm và duyệt trước khi nạp; file nạp không để trong repo. Phạm vi: **chưa chốt** (dưới tiền tố nội dung, hay cả nhóm khác) |
+| Bỏ ngưỡng chống dữ liệu xấu | Database từ chối `INSERT`/`UPDATE` đặt `gone` hoặc `redirect` cho đường dẫn có nội dung đang đăng; Next từ chối bảng có đường dẫn trùng |
 
 ## Số đo trên production (2026-12-06, 15 ngày log nginx)
 - 164.331 request GET/HEAD, 38.316 trả 410 (khoảng 2.500 mỗi ngày).
@@ -30,11 +31,12 @@ Thiết kế đã duyệt trả 410 cho mọi URL không có trong bảng, kế 
 Giữ 410 theo danh sách sống và giữ ngưỡng: ít đổi hành vi, nhưng lỗi dữ liệu vẫn giết được trang đang bán.
 
 ## Hệ quả
-- Được: thiếu dữ liệu không làm chết trang; giống Vercel; bớt luật.
-- Mất: URL chưa từng được ghi nhận trả 404 thay vì 410; Next phải chịu thêm tải của request lạ.
-- nginx và Next sẽ lệch có chủ ý khi so ở 1.3 (410 thành 404).
+- Được: thiếu dữ liệu không làm chết trang; giống Vercel hơn; bớt luật.
+- Mất: URL chưa từng được ghi nhận trả 404 thay vì 410; Next chịu thêm tải của request lạ.
+- Rủi ro: đứt kết nối thì dòng `gone` cũ trong bộ nhớ vẫn chặn một trang vừa đăng lại trên chính đường dẫn đó, tới khi nối lại. Cảnh báo 1 phút (1.10) che chỗ này.
+- nginx và Next lệch có chủ ý khi so ở 1.3 (410 thành 404).
 
 ## Kèm theo
 - Bản lưu bảng nằm ngoài thư mục deploy (`rsync --delete` xoá), ví dụ `/var/lib/elc-routing/`.
-- Chặn `/agent-md/*` khi còn `HOSTNAME=127.0.0.1` có thể làm hỏng Markdown (chưa thử): thử trên bản standalone ở 1.2; hỏng thì đổi `HOSTNAME` ngay trong 1.5.
-- `elc-temp` chạy test TypeScript trong CI trước bước 0.2.
+- `/agent-md`: ADR 0002 đã thấy với `HOSTNAME=127.0.0.1`, rewrite tự gọi lại chính mình và Proxy chạy lần hai, nên chặn `/agent-md/*` sẽ chặn cả lượt gọi lại. Trước 1.2: dựng đích rewrite bằng `URL` thường với host:port tiến trình đang nghe (không dùng `nextUrl.clone()`), thử trên bản standalone; không được thì đổi `HOSTNAME=localhost` thành việc riêng. Sau đó `/agent-md/*` gọi thẳng từ ngoài trả 404.
+- `elc-temp` chạy test TypeScript trong CI trước bước 0.2 (trvux/elc-temp#75).

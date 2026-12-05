@@ -1,6 +1,6 @@
 # Thiết kế: định tuyến trong Next, có kiểm soát
 
-Trạng thái: **đã duyệt 2026-12-06**. Dữ liệu: `01-du-lieu.md`. Quyết định: `02-adr-0001-...`, `02-adr-0002-...`.
+Trạng thái: **đã duyệt 2026-12-06**, sửa theo `02-adr-0003-...` cùng ngày. Dữ liệu: `01-du-lieu.md`. Quyết định: `02-adr-0001-...`, `02-adr-0002-...`.
 
 ## Mục đích
 Nhìn vào là biết URL nào đi đâu và vì sao; đổi là lan ngay; hỏng thì không làm chết trang đang sống.
@@ -8,7 +8,7 @@ Nhìn vào là biết URL nào đi đâu và vì sao; đổi là lan ngay; hỏn
 ## Mục tiêu / Không làm
 - Đạt: bỏ `live.py`, timer, file map; đổi lan trong vài giây; có trang kiểm soát.
 - Không làm đợt này: cache trang, tăng tốc dựng trang, đổi cấu trúc URL, luật Cloudflare.
-- Thất bại nếu: trang đang sống bị 410, hoặc hành vi 301/308/410 khác hiện tại mà không ai quyết.
+- Thất bại nếu: trang đang sống bị 410, hoặc hành vi 301/308/404/410 khác mô tả ở đây mà không ai quyết.
 
 ## Tổng quan
 ```mermaid
@@ -34,23 +34,23 @@ flowchart TD
 | Phát bảng | Go đẩy toàn bộ bảng qua kết nối giữ lâu, có nhịp |
 | Tra | bộ nhớ trong Next Proxy |
 | Dự phòng | bản lưu đĩa; không có bảng thì cho đi tiếp |
-| Chặn bảng xấu | dưới 300 URL hoặc dưới 85% thì từ chối |
+| Chặn bảng xấu | sai định dạng hoặc trùng đường dẫn thì từ chối |
 | Kiểm soát | trang trạng thái, kiểm URL, header, log, cảnh báo, nháp, phiên bản |
 
 Đã chốt thêm: loại và ID tới trang bằng rewrite; đường dẫn duy nhất do database chặn (ADR 0002). Bắt buộc tuân theo: mục "Định tuyến URL" trong `CLAUDE.md` của hai repo.
 
-## Quyết định cho một request (giữ hành vi hiện tại)
-1. Chữ hoa ở đoạn đầu hoặc dưới tiền tố nội dung: 410.
-2. Đường dẫn hạ tầng (`/admin`, `/api/*` có thật, asset, sitemap, robots, llms): đi tiếp.
-3. Redirect trong bảng: 308 (đã gộp chuỗi, bỏ vòng và đích chết, giữ query).
-4. `live` hoặc trang tĩnh: đi tiếp. `.md` tra theo trang gốc.
-5. Còn lại: 410; client xin Markdown thì trả 410 Markdown.
+## Quyết định cho một request
+1. Trang tĩnh, file `public/`, route metadata (lấy từ bản build) và đường dẫn hạ tầng: đi tiếp.
+2. Redirect trong bảng: 308 (đã gộp chuỗi, bỏ vòng và đích chết, giữ query).
+3. Dòng `gone`, hoặc `draft` còn `keep_gone`: 410; client xin Markdown thì 410 Markdown.
+4. Mẫu dò quét: 404 ngắn, không dựng trang.
+5. Còn lại: đi tiếp, Next trả 404.
 
-Khác hiện tại: `/` cuối của URL chết sẽ 301 rồi mới 410 (hai bước thay vì một).
+Khoá tra: giải mã `%XX` theo từng đoạn (không giải `%2F`), chuẩn NFC, bỏ `/` cuối và query; `.md` tra theo trang gốc.
 
 ## Đổi route trong code (thư mục `app/`)
 Trang tĩnh và đường dẫn hạ tầng **không khai tay**: lấy từ manifest của bản build. Trong CI có test:
-- mọi trang tĩnh trong `app/` đều đi qua được router;
+- mọi trang tĩnh trong `app/` đều đi qua được router, và trang tĩnh bị mất phải có redirect hoặc `gone` (ADR 0003 mục 5);
 - mỗi tiền tố trong trigger SQL (`/san-pham/`, `/tin-tuc/`...) có route `[slug]` tương ứng.
 
 Đổi tên thư mục `[slug]` thì phải kèm migration đổi tiền tố và sinh redirect cho URL cũ; test trên chặn deploy nếu quên.
@@ -65,10 +65,10 @@ Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; m
 | Kết nối treo | **bắt buộc**: Go gửi nhịp định kỳ, Next nối lại khi im quá 3 nhịp (đã thử) |
 | Next khởi động lại, Go chết | nạp bản lưu trên đĩa |
 | Không có cả hai | cho mọi URL đi tiếp, báo động. **Không bao giờ 410 khi chưa có bảng** |
-| Bảng mới đáng ngờ (dưới 300 URL hoặc dưới 85% bản trước) | từ chối, giữ bản cũ, báo động |
+| Bảng mới sai định dạng hoặc trùng đường dẫn | từ chối, giữ bản cũ, báo động |
 | Router có lỗi | công tắc `ROUTING=off`: đi tiếp hết |
 
-308 trả `Cache-Control: public, max-age=300`: redirect sai sống tối đa 5 phút. 410 trả `no-store` như nay.
+308 trả `Cache-Control: public, max-age=300`: redirect sai sống tối đa 5 phút. 410 trả `no-store` như nay. 404 không được cache dài.
 
 ## Cảnh báo: email và Zalo
 | Việc | Cách |
@@ -92,7 +92,7 @@ Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; m
 ## Chuyển đổi không gián đoạn
 1. Next chạy router ở chế độ chỉ ghi log, nginx vẫn quyết.
 2. So toàn bộ URL đã biết (`scripts/url-inventory`) và đường dẫn trong log: hai bên phải trùng, trừ khác biệt đã ghi.
-3. Bật router trong Next; nginx bỏ luật 308, 410. Quay lại = trả file nginx cũ.
+3. Bật router trong Next; nginx bỏ luật 308, 410 (giữ luật `/` cuối chung). Quay lại = trả file nginx cũ.
 4. Chạy yên một tuần rồi mới xoá `live.py`, timer.
 
 ## Kiểm chứng

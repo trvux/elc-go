@@ -38,6 +38,6 @@ Proxy rewrite `/san-pham/{slug}` sang route nội bộ theo loại và ID; URL n
 | Thử | Header | Rewrite |
 |---|---|---|
 | Cache được | không (`no-store`) | được (`x-nextjs-cache: HIT`) |
-| Client giả mạo | giả được header nếu không xoá | route nội bộ bị chặn 410 |
+| Client giả mạo | giả được header nếu không xoá | route nội bộ bị chặn 404 |
 
 **Ràng buộc đã thấy:** với `HOSTNAME=127.0.0.1` (production hiện nay), Next coi đích rewrite là địa chỉ ngoài, tự gọi lại chính nó, Proxy chạy lần hai và chặn route nội bộ. Với `HOSTNAME=localhost` thì đúng. Bước 1.8 phải đổi và kiểm cả nginx, healthcheck.

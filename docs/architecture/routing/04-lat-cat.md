@@ -20,7 +20,7 @@ Làm **đường mỏng** trước (0.1 đến 0.3): chỉ redirect, đi hết d
 | 0.2 | elc-temp | Next nhận bảng, chỉ ghi log quyết định 308 | log đúng, response không đổi |
 | 0.3 | elc-temp | Lên server, so redirect với nginx | không lệch ngoài danh sách đã duyệt |
 | 1.1 | elc-go | Bảng đầy đủ (live, redirect, gone, loại, ID), có nhịp | client 0.2 vẫn chạy, có nhịp |
-| 1.2 | elc-temp | Router đầy đủ: 410, watchdog, bản lưu đĩa, chốt an toàn | test từng luật và từng kiểu hỏng; chưa bật |
+| 1.2 | elc-temp | Router đầy đủ: 410 cho dòng `gone`, watchdog, bản lưu đĩa, từ chối bảng sai định dạng | test từng luật và từng kiểu hỏng; chưa bật |
 | 1.3 | elc-temp | So toàn bộ URL và đường dẫn trong log | không lệch ngoài danh sách |
 | 1.4 | elc-temp | Kiểm soát: header, log, trang `/admin/routing`, ô kiểm URL | gõ một URL thấy kết quả và lý do |
 | 1.5 | elc-temp | Bật router, rút luật khỏi nginx | curl ma trận đúng; có đường quay lại đã thử |
