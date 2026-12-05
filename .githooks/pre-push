@@ -1,0 +1,11 @@
+#!/bin/sh
+# Chặn push thẳng vào main. GitHub gói Free không bảo vệ được main của repo
+# private nên chặn ở máy từng người. Bật một lần:
+#   git config core.hooksPath .githooks
+while read -r _local_ref _local_sha remote_ref _remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    echo "Không push thẳng vào main. Tạo branch rồi mở PR (xem CONTRIBUTING.md)." >&2
+    exit 1
+  fi
+done
+exit 0
