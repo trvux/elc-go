@@ -10,7 +10,7 @@ import (
 )
 
 func (r *PostgresRepository) RoutingRows(ctx context.Context) ([]domain.RouteRow, error) {
-	rows, err := r.pool.Query(ctx, "SELECT path, status, COALESCE(target, '') FROM urls")
+	rows, err := r.pool.Query(ctx, "SELECT path, status, COALESCE(target, ''), keep_gone FROM urls")
 	if err != nil {
 		return nil, fmt.Errorf("url repository routing rows: %w", err)
 	}
