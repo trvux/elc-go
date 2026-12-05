@@ -3,6 +3,11 @@ name: Deploy to VPS
 on:
   push:
     branches: [main]
+    # Chỉ đổi tài liệu thì không deploy: deploy làm app restart. Có một file
+    # khác ngoài hai mẫu này là vẫn deploy.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
 
 jobs:
   # Chốt chặn trước khi lên server: commit phải đến từ PR đã merge, và phải
