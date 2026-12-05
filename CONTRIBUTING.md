@@ -50,8 +50,16 @@ Không làm hoặc trùng thì đóng issue kèm lý do. Chỉ thêm label mới
 ## PR
 
 - Một việc mỗi PR, khoảng 300 dòng thay đổi trở xuống. Xoá hoặc di chuyển code thuần để PR riêng.
-- Mô tả có: thứ tự đọc file; trước, sau, vì sao; đã kiểm gì; rủi ro và chỗ chưa kiểm; `Closes #N`.
+- Mô tả có: thứ tự đọc file; trước, sau, vì sao; đã kiểm gì; rủi ro; `Closes #N`.
+- **Kiểm xong mới mở PR.** CI xanh chưa đủ: phải chạy đúng thứ vừa đổi. Kiểm được mà chưa kiểm thì chưa mở.
+- Mục rủi ro **chỉ ghi thứ không thể kiểm trước merge**, kèm vì sao và sẽ kiểm bằng cách nào. Không có thì ghi "Không".
+- **Một mục tiêu trọn vẹn là một PR.** Chỉ tách khi hai phần duyệt hoặc bỏ được độc lập, hoặc quá lớn để đọc.
+- Người mở PR tự theo dõi sau merge và báo kết quả; người duyệt không phải canh.
 - Chưa hiểu thì không merge.
+
+## Lỗ hổng bảo mật
+
+Không ghi chi tiết vào issue hay PR. Làm theo [SECURITY.md](SECURITY.md).
 
 ## Code
 
