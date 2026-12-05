@@ -103,6 +103,11 @@ func TestProductSearch(t *testing.T) {
 		"zzbrand 800×300":           {},
 		"zzbrand 1.5 ngựa":          {"duct15", "wall15"},
 		"zzbrand 2,5ngua":           {"wall25"},
+		"zzbrand 1.5hp ❤️":          {"duct15", "wall15"}, // the invisible variation selector is not a word
+		"zzbrand ☺️ 1.5hp":          {"duct15", "wall15"},
+		"zzbrand 1 ngựa rưỡi":       {"duct15", "wall15"},
+		"zzbrand 2ngua ruoi":        {"wall25"},
+		"zzbrand 2 HP rưỡi":         {"wall25"},
 		"???":                       {}, // a search with no word matches nothing, not everything
 	} {
 		if got := search(q); !slices.Equal(got, want) {

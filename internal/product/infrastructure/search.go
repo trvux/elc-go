@@ -78,6 +78,7 @@ const minRunesForTypo = 5
 var (
 	decimalComma = regexp.MustCompile(`(\d),(\d)`)
 	horsepower   = regexp.MustCompile(`(?i)(\d) *(?:ngựa|ngua)`) // spoken "hp"
+	andAHalf     = regexp.MustCompile(`(?i)(\d+)hp *(?:rưỡi|ruoi)`)
 	spacedUnit   = regexp.MustCompile(`(?i)(\d) +(hp|btu)\b`)
 	measure      = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(hp|btu)?$`)
 )
@@ -86,10 +87,13 @@ var (
 func searchWords(query string) []string {
 	query = horsepower.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "${1}hp")
 	query = spacedUnit.ReplaceAllString(query, "$1$2")
+	query = andAHalf.ReplaceAllString(query, "${1}.5hp")
 	words := []string{}
 	for _, w := range strings.Fields(query) {
 		notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) }
-		if w = strings.TrimFunc(w, notWord); w != "" {
+		// A mark alone (an emoji's variation selector) is not a word.
+		hasText := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+		if w = strings.TrimFunc(w, notWord); strings.IndexFunc(w, hasText) >= 0 {
 			words = append(words, w)
 		}
 	}
