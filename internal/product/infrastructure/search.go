@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -94,8 +95,17 @@ var (
 	measure      = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(hp|btu)?$`)
 )
 
-// btu matches "12000btu", "12.000 BTU/h".
-var btu = regexp.MustCompile(`(?i)\b(\d{1,3})[.,]?(\d{3}) *btu(?: */ *hr?)?\b`)
+// btu matches "12000btu", "12.000 BTU/h", "12 000 btu"; btuRange also
+// "9000-12000 btu" and "9000 btu đến 18000 btu".
+const (
+	btuNumber = `(\d{1,3})[., ]?(\d{3})`
+	btuUnit   = ` *btu(?: */ *hr?)?\b`
+)
+
+var (
+	btu      = regexp.MustCompile(`(?i)\b` + btuNumber + btuUnit)
+	btuRange = regexp.MustCompile(`(?i)\b` + btuNumber + `(?: *btu)? *(?:-|–|đến|den|tới|toi) *` + btuNumber + btuUnit)
+)
 
 // btuSizes maps cooling capacity to the horsepower in product names: each entry
 // covers the BTU/h above the previous one. Boundaries follow Daikin's FY26
@@ -108,22 +118,51 @@ var btuSizes = []struct {
 	{28000, "3hp"}, {32000, "3.5hp"}, {38000, "4hp"}, {44000, "4.5hp|5hp"}, {50000, "5hp|5.5hp"},
 }
 
+// sizeAt is the index in btuSizes of a capacity, false outside household sizes.
+func sizeAt(thousands, rest string) (int, bool) {
+	n, _ := strconv.Atoi(thousands + rest)
+	if n < 7000 {
+		return 0, false
+	}
+	for i, size := range btuSizes {
+		if n <= size.upTo {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 // btuToHP leaves anything outside household sizes as typed.
 func btuToHP(match string) string {
 	m := btu.FindStringSubmatch(match)
-	n, _ := strconv.Atoi(m[1] + m[2])
-	if n >= 7000 {
-		for _, size := range btuSizes {
-			if n <= size.upTo {
-				return size.hp
-			}
-		}
+	if i, ok := sizeAt(m[1], m[2]); ok {
+		return btuSizes[i].hp
 	}
 	return m[1] + m[2] + "btu"
 }
 
+// btuRangeToHP gives every size from one end to the other, as "a|b|c".
+func btuRangeToHP(match string) string {
+	m := btuRange.FindStringSubmatch(match)
+	from, okFrom := sizeAt(m[1], m[2])
+	to, okTo := sizeAt(m[3], m[4])
+	if !okFrom || !okTo {
+		return match
+	}
+	sizes := []string{}
+	for _, size := range btuSizes[min(from, to) : max(from, to)+1] {
+		for _, hp := range strings.Split(size.hp, "|") {
+			if !slices.Contains(sizes, hp) {
+				sizes = append(sizes, hp)
+			}
+		}
+	}
+	return strings.Join(sizes, "|")
+}
+
 // searchWords splits a query, reading "1,5 HP" and "1,5 ngựa" as the single word "1.5HP".
 func searchWords(query string) []string {
+	query = btuRange.ReplaceAllStringFunc(query, btuRangeToHP)
 	query = btu.ReplaceAllStringFunc(query, btuToHP)
 	query = horsepower.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "${1}hp")
 	query = spacedUnit.ReplaceAllString(query, "$1$2")
@@ -142,11 +181,14 @@ func searchWords(query string) []string {
 
 // searchWordCondition requires word w, bound as $n, to be in searchText.
 func searchWordCondition(w string, n int, args []any) (string, []any) {
-	// "2.5hp|3hp", from a BTU figure: either size.
-	if a, b, found := strings.Cut(w, "|"); found && measure.MatchString(a) && measure.MatchString(b) {
-		first, args := searchWordCondition(a, n, args)
-		second, args := searchWordCondition(b, n+1, args)
-		return "(" + first + " OR " + second + ")", args
+	// "2.5hp|3hp", from a BTU figure or range: any of these sizes.
+	notSize := func(s string) bool { return !measure.MatchString(s) }
+	if parts := strings.Split(w, "|"); len(parts) > 1 && !slices.ContainsFunc(parts, notSize) {
+		conds := make([]string, len(parts))
+		for i, part := range parts {
+			conds[i], args = searchWordCondition(part, n+i, args) // a size binds one argument
+		}
+		return "(" + strings.Join(conds, " OR ") + ")", args
 	}
 	if m := measure.FindStringSubmatch(w); m != nil {
 		// The whole number: 1.5hp is not 11.5hp, 2 is not 2.5.
