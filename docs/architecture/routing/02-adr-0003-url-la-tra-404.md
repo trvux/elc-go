@@ -7,7 +7,7 @@ Thiết kế đã duyệt trả 410 cho mọi URL không có trong bảng, kế 
 
 ## Quyết định
 1. Router quyết theo thứ tự: trang tĩnh, file `public/`, route metadata của bản build → đi tiếp; redirect → 308; dòng `gone`, hoặc `draft` còn `keep_gone` → 410; mẫu dò quét → 404 ngắn; còn lại đi tiếp, Next trả 404. Khoá tra: giải mã `%XX` theo từng đoạn (không giải `%2F`), chuẩn NFC, bỏ `/` cuối, bỏ query. `/x.md` tra theo `/x`.
-2. Bỏ ngưỡng 300 / 85%. Vẫn giữ: bảng sai định dạng hoặc có đường dẫn trùng (xem "Sửa đổi: đường dẫn trùng") thì từ chối; chưa có bảng thì đi tiếp.
+2. Bỏ ngưỡng 300 / 85%. Vẫn giữ: bảng sai định dạng, hoặc một khoá redirect tới hai đích (xem "Sửa đổi: đường dẫn trùng"), thì từ chối; chưa có bảng thì đi tiếp.
 3. Bỏ luật chữ hoa 410 (đi tiếp, Next trả 404).
 4. Router không cần danh sách trang tĩnh để cho qua, nhưng vẫn đọc trang tĩnh, file `public/`, route metadata từ bản build (không khai tay) để redirect và `gone` không đè lên chúng. Trang tĩnh thắng, ghi log một lần mỗi bản bảng, hiện ở `/admin/routing`. (Khác Vercel, giống `live.py` hiện nay.)
 5. PR CI so với `main` và in danh sách trang tĩnh bị mất. Job deploy, trước `rsync`, hỏi bảng `urls` trên server: trang bị mất nào chưa có redirect hoặc `gone` thì dừng deploy.
@@ -20,7 +20,7 @@ Thiết kế đã duyệt trả 410 cho mọi URL không có trong bảng, kế 
 | Rác dò quét tới Next | Sau khi tra bảng (dòng trong `urls` luôn thắng), Proxy trả 404 `no-store`, không dựng trang, cho mẫu neo chặt (đuôi `.php`, `.env`, `/.git/`, đoạn đầu bắt đầu `wp-`); chừa `/.well-known/` và file khoá IndexNow. Kết quả giống Next tự trả nên không phải luật định tuyến. Test CI: mẫu không trúng route, file `public/` hay dòng nào trong bảng |
 | Nội dung bị xoá chỉ còn 404 | `elc_url_refresh` đổi theo **chuyển trạng thái**: đường dẫn đang `live`, `draft` hoặc `redirect` mà không còn gì trả lời (xoá mềm, xoá cứng, tắt hay xoá redirect) thành `gone`. Dòng `undecided` (đã hoàn tác) gọi lại vẫn `undecided`. Khôi phục, đăng lại tự về `live`. Gỡ đăng là `draft` (404), trừ khi còn `keep_gone` (410) |
 | URL cũ ngoài bảng đang 410 thành 404 | Nạp một lần vào `urls` dạng `gone` những đường dẫn Googlebot còn gọi. Googlebot kiểm bằng IP theo danh sách của Google; chuẩn hoá giống khoá tra; bỏ mẫu dò quét và đường dẫn trùng trang tĩnh; `ON CONFLICT DO NOTHING`; ghi nguồn vào `note`; đếm và duyệt trước khi nạp; file nạp không để trong repo. Phạm vi: mọi đường dẫn Googlebot thật đã nhận 410, không giới hạn tiền tố; bỏ thêm đường dẫn router không thấy (matcher bỏ qua, `/_next/`) và đường dẫn trùng route bản build (kể cả `/api/*`, `/admin/*`). Dùng toàn bộ log nginx còn giữ, chạy ngay trước 1.5 |
-| Bỏ ngưỡng chống dữ liệu xấu | Database từ chối `INSERT`/`UPDATE` đặt `gone` hoặc `redirect` cho đường dẫn có nội dung đang đăng; Next từ chối bảng có đường dẫn trùng |
+| Bỏ ngưỡng chống dữ liệu xấu | Database từ chối `INSERT`/`UPDATE` đặt `gone` hoặc `redirect` cho đường dẫn có nội dung đang đăng; Next từ chối bảng có một khoá redirect tới hai đích |
 
 ## Số đo trên production (2026-12-06, 15 ngày log nginx)
 - 164.331 request GET/HEAD, 38.316 trả 410 (khoảng 2.500 mỗi ngày).
@@ -46,13 +46,22 @@ Giữ 410 theo danh sách sống và giữ ngưỡng: ít đổi hành vi, nhưn
 ## Sửa đổi: đường dẫn trùng (chủ dự án duyệt 2026-12-06)
 Khoá tra gộp nhiều cách viết của một đường dẫn (NFC, NFD, `%XX`), còn Go chỉ gộp `/` cuối. Từ chối mọi khoá trùng thì một cặp như vậy làm Next kẹt ở bảng cũ.
 
-| Hai dòng cùng khoá | Next làm |
+Xét theo thứ tự:
+
+| Các dòng cùng khoá | Next làm |
 |---|---|
-| khác danh sách | theo `live`, rồi `redirect`, rồi `gone`; ghi log |
-| cùng là redirect, cùng đích | nhận một |
-| cùng là redirect, khác đích | từ chối cả bảng, giữ bản cũ |
+| nằm ở nhiều danh sách | chỉ giữ danh sách đứng trước: `live`, rồi `redirect`, rồi `gone`; ghi log |
+| cùng `live`, hoặc cùng `gone` | nhận một |
+| cùng `redirect`, đích cùng khoá | nhận một |
+| cùng `redirect`, đích khác khoá | từ chối cả bảng, giữ bản cũ |
+
+Đích trong site được so theo khoá tra, đích ngoài site so nguyên chuỗi. Một khoá có dòng `live` thì các redirect của nó không còn được xét, kể cả khi chúng khác đích.
 
 Ngày duyệt, production có 8 cặp NFD/NFC (trvux/elc-temp#82), cùng trạng thái, cùng đích.
 
 ## Bản gửi: redirect nào được gửi (chủ dự án duyệt 2026-12-06)
-Go chỉ gửi redirect đi được tới nơi. Redirect vòng, hoặc đích là trang `urls` biết không đang sống, không nằm trong danh sách nào, nên Next trả 404. Lý do bỏ được giải thích ở trang kiểm URL (bước 1.4).
+Go không gửi redirect vòng, chuỗi quá 10 bước, hoặc redirect có đích là trang `urls` biết không đang sống. Đường dẫn nguồn của redirect bị bỏ mà không còn dòng nào khác (và không phải trang tĩnh) thì Next trả 404; còn dòng `gone` cùng đường dẫn thì trả 410.
+
+Go so đường dẫn theo chuỗi sau khi bỏ `/` cuối. Đích viết cách khác (NFC/NFD, `%XX`, có `?` hay `#`) bị coi là trang `urls` không biết nên vẫn được gửi. Vì vậy Next chỉ 308 khi đích, tra theo khoá tra, là trang live, trang tĩnh hoặc URL ngoài (AC của trvux/elc-temp#73).
+
+Bản gửi chưa mang lý do bỏ. Trang kiểm URL (bước 1.4) muốn giải thích thì phải bổ sung.
