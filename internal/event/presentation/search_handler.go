@@ -28,6 +28,7 @@ func RegisterSearchTermRoutes(r chi.Router, h *EventHandler, verifier httpserver
 
 type searchTermResponse struct {
 	Term        string    `json:"term"`
+	PagePath    string    `json:"page_path"`
 	Searches    int       `json:"searches"`
 	ZeroResults int       `json:"zero_results"`
 	LastResults int       `json:"last_results"`
