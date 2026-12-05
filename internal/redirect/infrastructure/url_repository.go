@@ -23,41 +23,60 @@ func scanURL(row scanner) (*domain.URL, error) {
 	return u, nil
 }
 
+// ledger is the URL ledger with the noindex reason of each live path.
+const ledger = contentCTE + `,
+ledger AS (
+    SELECT u.*, COALESCE(c.reason, '') AS reason
+    FROM urls u
+    LEFT JOIN content c ON u.status = 'live' AND c.tbl = u.entity_table AND c.id = u.entity_id
+)`
+
 func (r *PostgresRepository) ListURLs(ctx context.Context, f domain.URLFilter) (*domain.URLPage, error) {
+	return listURLs(ctx, r.pool, f)
+}
+
+func listURLs(ctx context.Context, q querier, f domain.URLFilter) (*domain.URLPage, error) {
 	page := &domain.URLPage{Items: []*domain.URL{}, Counts: map[domain.URLStatus]int{}}
 	// strpos, not ILIKE: slugs contain "_" and "%" must not act as wildcards.
 	const match = `($1 = '' OR strpos(lower(path), lower($1)) > 0)`
 
-	counts, err := r.pool.Query(ctx, "SELECT status, count(*) FROM urls WHERE "+match+" GROUP BY status", f.Search)
+	counts, err := q.Query(ctx, ledger+" SELECT status, count(*), count(*) FILTER (WHERE reason <> '') FROM ledger WHERE "+
+		match+" GROUP BY status", f.Search)
 	if err != nil {
 		return nil, fmt.Errorf("url repository count: %w", err)
 	}
 	defer counts.Close()
 	for counts.Next() {
 		var status domain.URLStatus
-		var n int
-		if err := counts.Scan(&status, &n); err != nil {
+		var n, noindex int
+		if err := counts.Scan(&status, &n, &noindex); err != nil {
 			return nil, fmt.Errorf("url repository count scan: %w", err)
 		}
 		page.Counts[status] = n
+		page.Noindex += noindex
 		if f.Status == "" || f.Status == status {
+			if f.Noindex {
+				n = noindex
+			}
 			page.Total += n
 		}
 	}
 	if err := counts.Err(); err != nil {
 		return nil, fmt.Errorf("url repository count rows: %w", err)
 	}
+	counts.Close()
 
-	rows, err := r.pool.Query(ctx, "SELECT "+urlColumns+" FROM urls WHERE "+match+
-		" AND ($2 = '' OR status = $2) ORDER BY changed_at DESC, path LIMIT $3 OFFSET $4",
-		f.Search, string(f.Status), f.Limit, f.Offset)
+	rows, err := q.Query(ctx, ledger+" SELECT "+urlColumns+", reason FROM ledger WHERE "+match+
+		" AND ($2 = '' OR status = $2) AND (NOT $3 OR reason <> '') ORDER BY changed_at DESC, path LIMIT $4 OFFSET $5",
+		f.Search, string(f.Status), f.Noindex, f.Limit, f.Offset)
 	if err != nil {
 		return nil, fmt.Errorf("url repository list: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		u, err := scanURL(rows)
-		if err != nil {
+		u := &domain.URL{}
+		if err := rows.Scan(&u.Path, &u.Status, &u.KeepGone, &u.Target, &u.EntityTable, &u.Note, &u.ChangedAt,
+			&u.NoindexReason); err != nil {
 			return nil, fmt.Errorf("url repository list scan: %w", err)
 		}
 		page.Items = append(page.Items, u)

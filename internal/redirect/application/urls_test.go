@@ -30,7 +30,7 @@ func (r *fakeURLRepository) Decide(_ context.Context, path string, _ domain.Deci
 func TestListURLs_Paging(t *testing.T) {
 	repo := &fakeURLRepository{}
 	for page, offset := range map[int]int{0: 0, 1: 0, 3: 2 * DefaultPageSize} {
-		if _, err := ListURLs(context.Background(), repo, "", "", page); err != nil {
+		if _, err := ListURLs(context.Background(), repo, "", "", false, page); err != nil {
 			t.Fatal(err)
 		}
 		if repo.filter.Limit != DefaultPageSize || repo.filter.Offset != offset {
@@ -40,7 +40,7 @@ func TestListURLs_Paging(t *testing.T) {
 }
 
 func TestListURLs_RejectsUnknownStatus(t *testing.T) {
-	if _, err := ListURLs(context.Background(), &fakeURLRepository{}, "bogus", "", 1); err == nil {
+	if _, err := ListURLs(context.Background(), &fakeURLRepository{}, "bogus", "", false, 1); err == nil {
 		t.Error("expected a validation error")
 	}
 }
@@ -62,7 +62,7 @@ func TestURLs_RejectUnstorableText(t *testing.T) {
 	ctx := context.Background()
 	for _, bad := range []string{"/a\x00", "/a\xff"} {
 		repo := &fakeURLRepository{}
-		_, errSearch := ListURLs(ctx, repo, "", bad, 1)
+		_, errSearch := ListURLs(ctx, repo, "", bad, false, 1)
 		_, errPath := DecideURL(ctx, repo, bad, domain.DecisionGone, "")
 		_, errNote := DecideURL(ctx, repo, "/a", domain.DecisionGone, bad)
 		for _, err := range []error{errSearch, errPath, errNote} {
@@ -79,7 +79,7 @@ func TestURLs_RejectUnstorableText(t *testing.T) {
 
 func TestListURLs_HugePageDoesNotOverflow(t *testing.T) {
 	repo := &fakeURLRepository{}
-	if _, err := ListURLs(context.Background(), repo, "", "", math.MaxInt); err != nil {
+	if _, err := ListURLs(context.Background(), repo, "", "", false, math.MaxInt); err != nil {
 		t.Fatal(err)
 	}
 	if repo.filter.Offset <= 0 {
