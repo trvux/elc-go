@@ -47,7 +47,7 @@ func TestProductSearch(t *testing.T) {
 			name, slug, category, brand, description)
 	}
 	add("wall15", "Máy lạnh Zzbrand Inverter 1.5HP FTKB35ZV", wall, "")
-	add("wall25", "Máy lạnh Zzbrand Inverter 2.5HP FTKB60ZV", wall, "")
+	add("wall25", "Máy lạnh Zzbrand Inverter 2.5HP FTKB60ZV", wall, "qkvgas 2.5hp")
 	add("wall115", "Máy lạnh Zzbrand 11.5HP XX", wall, "")
 	add("duct15", "Máy lạnh giấu trần Zzbrand 1.5HP FDB13", duct, "thay được máy treo tường, chống zzkhoda")
 
@@ -110,6 +110,7 @@ func TestProductSearch(t *testing.T) {
 		"zzbrand 2 HP rưỡi":         {"wall25"},
 		"zzbrand 12.000 btu":        {"duct15", "wall15"},
 		"zzbrand 24000btu":          {"wall25"}, // 2.5hp or 3hp
+		"24000btu qkvgas":            {"wall25"}, // description only: either size, not both
 		"???":                       {},         // a search with no word matches nothing, not everything
 	} {
 		if got := search(q); !slices.Equal(got, want) {

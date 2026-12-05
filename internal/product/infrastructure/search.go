@@ -33,8 +33,18 @@ func resolveSearch(ctx context.Context, q searchQuerier, filter domain.ProductFi
 		return filter, nil
 	}
 
-	// The cleaned words, not the raw query: websearch reads a dash as "not".
-	args := []any{strings.Join(words, " ")}
+	args := []any{}
+	// The description query is built from the cleaned words, not the raw query
+	// (websearch reads a dash as "not"): all words, either size of "a|b".
+	textual := make([]string, len(words))
+	for i, w := range words {
+		either := []string{}
+		for _, part := range strings.Split(w, "|") {
+			args = append(args, part)
+			either = append(either, fmt.Sprintf("websearch_to_tsquery('simple', immutable_unaccent($%d))", len(args)))
+		}
+		textual[i] = "(" + strings.Join(either, " || ") + ")"
+	}
 	conds := make([]string, len(words))
 	for i, w := range words {
 		conds[i], args = searchWordCondition(w, len(args)+1, args)
@@ -59,8 +69,8 @@ SELECT id::text FROM strict
 UNION ALL
 SELECT id::text FROM s
 WHERE NOT EXISTS (SELECT 1 FROM strict)
-  AND search_vector @@ websearch_to_tsquery('simple', immutable_unaccent($1))`,
-		productJoin, strings.Join(scope, " AND "), strings.Join(conds, " AND ")), args...)
+  AND search_vector @@ (%s)`,
+		productJoin, strings.Join(scope, " AND "), strings.Join(conds, " AND "), strings.Join(textual, " && ")), args...)
 	if err != nil {
 		return filter, fmt.Errorf("product repository search: %w", err)
 	}
@@ -79,13 +89,13 @@ const minRunesForTypo = 5
 var (
 	decimalComma = regexp.MustCompile(`(\d),(\d)`)
 	horsepower   = regexp.MustCompile(`(?i)(\d) *(?:ngựa|ngua)`) // spoken "hp"
-	andAHalf     = regexp.MustCompile(`(?i)(\d+)hp *(?:rưỡi|ruoi)`)
+	andAHalf     = regexp.MustCompile(`(?i)(^|[^\d.])(\d+)hp *(?:rưỡi|ruoi)`)
 	spacedUnit   = regexp.MustCompile(`(?i)(\d) +(hp|btu)\b`)
 	measure      = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(hp|btu)?$`)
 )
 
 // btu matches "12000btu", "12.000 BTU/h".
-var btu = regexp.MustCompile(`(?i)\b(\d{1,3})[.,]?(\d{3}) *btu(?:/h)?\b`)
+var btu = regexp.MustCompile(`(?i)\b(\d{1,3})[.,]?(\d{3}) *btu(?: */ *hr?)?\b`)
 
 // btuSizes maps cooling capacity to the horsepower in product names: each entry
 // covers the BTU/h above the previous one. Boundaries follow Daikin's FY26
@@ -117,7 +127,7 @@ func searchWords(query string) []string {
 	query = btu.ReplaceAllStringFunc(query, btuToHP)
 	query = horsepower.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "${1}hp")
 	query = spacedUnit.ReplaceAllString(query, "$1$2")
-	query = andAHalf.ReplaceAllString(query, "${1}.5hp")
+	query = andAHalf.ReplaceAllString(query, "${1}${2}.5hp")
 	words := []string{}
 	for _, w := range strings.Fields(query) {
 		notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) }
