@@ -16,6 +16,37 @@ issue → branch → commit → PR → CI xanh → review → squash merge → d
 6. **Review** do người không viết PR. PR do AI viết thì người duyệt.
 7. **Squash merge** khi đã hiểu và CI xanh.
 
+## Type và label của issue
+
+Dùng chung cho `elc-go` và `elc-temp`. Mỗi issue có **một type**, **ít nhất một `area:`**, **một `priority:`**.
+
+**Type**, xét từ trên xuống, khớp thì dừng:
+
+1. `Bug`: đang sai hoặc không an toàn.
+2. `Feature`: thêm hoặc đổi thứ khách, nhân viên hoặc API client nhìn thấy.
+3. `Task`: còn lại (refactor, docs, hạ tầng, quy trình, công cụ vận hành nội bộ).
+
+**Vùng** chia theo nghiệp vụ, không theo module:
+
+| Label | Module hiện có |
+|---|---|
+| `area:catalog` | product, brand, category, group, attribute, attribute-definition, project-type, product-line, catalog |
+| `area:content` | news, page, hp-page, faq, contact, branch, service, project, review, contentvar |
+| `area:leads` | inquiry, event, adsconversion, recently-viewed |
+| `area:seo` | redirect, slug-registry; cả sitemap, llms.txt, `platform/seo` |
+| `area:auth` | auth, admin-users |
+| `area:platform` | platform, upload, settings, dashboard (code dùng chung) |
+| `area:ops` | CI, VPS, quy trình |
+| `area:ui` | design system, component dùng chung |
+
+PR thêm, xoá hoặc đổi tên module phải sửa bảng này. Cần bỏ một vùng thì đổi tên hoặc gộp label, đừng xoá.
+
+**Ưu tiên:** `priority:high` đang hại người dùng, dữ liệu hoặc bảo mật; `priority:medium` làm trong đợt hiện tại; `priority:low` để sau.
+
+**Thêm khi đúng:** `refactor`, `docs`, `security`, `performance`, `dependencies`, `database` (đổi bảng hoặc cột), `breaking-change`, `needs-decision`, `blocked`.
+
+Không làm hoặc trùng thì đóng issue kèm lý do. Chỉ thêm label mới khi có vài issue cần nó.
+
 ## PR
 
 - Một việc mỗi PR, khoảng 300 dòng thay đổi trở xuống. Xoá hoặc di chuyển code thuần để PR riêng.
