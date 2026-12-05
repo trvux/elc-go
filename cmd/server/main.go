@@ -55,6 +55,7 @@ import (
 	projectpresentation "github.com/trvux/elc-go/internal/project/presentation"
 	recentlyviewedinfra "github.com/trvux/elc-go/internal/recently-viewed/infrastructure"
 	recentlyviewedpresentation "github.com/trvux/elc-go/internal/recently-viewed/presentation"
+	redirectapplication "github.com/trvux/elc-go/internal/redirect/application"
 	redirectinfra "github.com/trvux/elc-go/internal/redirect/infrastructure"
 	redirectpresentation "github.com/trvux/elc-go/internal/redirect/presentation"
 	reviewinfra "github.com/trvux/elc-go/internal/review/infrastructure"
@@ -235,6 +236,12 @@ func main() {
 	redirectpresentation.RegisterRoutes(router, redirectHandler, tokenIssuer)
 	redirectpresentation.RegisterURLRoutes(router, redirectpresentation.NewURLHandler(redirectRepo), tokenIssuer)
 	redirectpresentation.RegisterSitemapRoutes(router, redirectpresentation.NewSitemapHandler(redirectRepo))
+	routingFeed := redirectapplication.NewRoutingFeed(redirectRepo, redirectinfra.NewListener(os.Getenv("DATABASE_URL")),
+		2*time.Second, func(err error) { log.Warn("routing feed", zap.Error(err)) })
+	routingCtx, stopRouting := context.WithCancel(context.Background())
+	defer stopRouting()
+	go routingFeed.Run(routingCtx)
+	redirectpresentation.RegisterRoutingRoutes(router, routingFeed)
 
 	eventRepo := eventinfra.NewPostgresEventRepository(pool)
 	eventHandler := eventpresentation.NewEventHandler(eventRepo)
@@ -332,6 +339,9 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
+
+	// Open routing streams never end on their own; Shutdown would wait out its timeout.
+	server.RegisterOnShutdown(routingFeed.Close)
 
 	// ListenAndServe blocks, so it runs in its own goroutine — otherwise the
 	// signal-handling code below would never get a chance to run.
