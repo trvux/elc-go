@@ -7,8 +7,8 @@ import (
 	"github.com/trvux/elc-go/internal/platform/httpserver"
 )
 
-// RegisterRoutes mounts the redirect admin API. There is no public route: the
-// redirects are applied by nginx, which reads the table directly, never by Next.
+// RegisterRoutes mounts the redirect admin API. The redirects have no public route: they
+// are applied by nginx, which reads the table directly, never by Next.
 // Gated like the other staff-only content routes (CanWriteContent/CanDeleteContent).
 func RegisterRoutes(r chi.Router, h *Handler, verifier httpserver.TokenVerifier) {
 	r.Route("/admin/redirects", func(r chi.Router) {
