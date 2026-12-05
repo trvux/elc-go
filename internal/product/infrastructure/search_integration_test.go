@@ -95,6 +95,13 @@ func TestProductSearch(t *testing.T) {
 		"zzkhoda":                   {"duct15"}, // description only, nothing else matches
 		"zzbrand (treo)":            {"wall115", "wall15", "wall25"},
 		"zzbrand 9hp":               {},
+		"zzbrand – 1.5hp":           {"duct15", "wall15"},
+		"zzkhoda – chống":           {"duct15"},                                // a dash must not negate the description search
+		"zzbrand ×":                 {"duct15", "wall115", "wall15", "wall25"}, // a lone symbol is ignored
+		"zzbrand x×y":               {},                                        // unaccent turns × into a regex "*"
+		"zzbrand （treo":             {"wall115", "wall15", "wall25"},
+		"zzbrand 800×300":           {},
+		"???":                       {}, // a search with no word matches nothing, not everything
 	} {
 		if got := search(q); !slices.Equal(got, want) {
 			t.Errorf("%q: got %v, want %v", q, got, want)

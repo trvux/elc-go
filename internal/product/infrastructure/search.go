@@ -23,12 +23,17 @@ type searchQuerier interface {
 // code, category or brand. The description (000018) mentions other machine
 // types, so it only counts when that finds nothing.
 func resolveSearch(ctx context.Context, q searchQuerier, filter domain.ProductFilter) (domain.ProductFilter, error) {
+	if strings.TrimSpace(filter.Search) == "" {
+		return filter, nil
+	}
 	words := searchWords(filter.Search)
 	if len(words) == 0 {
+		filter.SearchIDs = []string{}
 		return filter, nil
 	}
 
-	args := []any{filter.Search}
+	// The cleaned words, not the raw query: websearch reads a dash as "not".
+	args := []any{strings.Join(words, " ")}
 	conds := make([]string, len(words))
 	for i, w := range words {
 		conds[i], args = searchWordCondition(w, len(args)+1, args)
@@ -81,7 +86,8 @@ func searchWords(query string) []string {
 	query = spacedUnit.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "$1$2")
 	words := []string{}
 	for _, w := range strings.Fields(query) {
-		if w = strings.Trim(w, `.,;:!?()[]"'+-/`); w != "" {
+		notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) }
+		if w = strings.TrimFunc(w, notWord); w != "" {
 			words = append(words, w)
 		}
 	}
@@ -101,12 +107,14 @@ func searchWordCondition(w string, n int, args []any) (string, []any) {
 		return fmt.Sprintf("%s ~* $%d", searchText, n), append(args, pattern)
 	}
 
-	args = append(args, regexp.QuoteMeta(w))
+	args = append(args, w)
+	// Escaped after unaccent, which turns some characters into regex syntax.
+	literal := fmt.Sprintf(`regexp_replace(immutable_unaccent($%d), '([^[:alnum:][:space:]])', '\\\1', 'g')`, n)
 	// Model codes may be typed from the middle; words must start a word.
 	if strings.IndexFunc(w, unicode.IsDigit) >= 0 {
-		return fmt.Sprintf("%s ~* immutable_unaccent($%d)", searchText, n), args
+		return fmt.Sprintf("%s ~* %s", searchText, literal), args
 	}
-	cond := fmt.Sprintf(`%s ~* ('\m' || immutable_unaccent($%d))`, searchText, n)
+	cond := fmt.Sprintf(`%s ~* ('\m' || %s)`, searchText, literal)
 	if len([]rune(w)) >= minRunesForTypo {
 		cond = fmt.Sprintf("(%s OR word_similarity(immutable_unaccent($%d), %s) > 0.3)", cond, n, searchText)
 	}
