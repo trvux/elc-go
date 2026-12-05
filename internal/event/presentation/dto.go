@@ -9,6 +9,9 @@ type createEventRequest struct {
 	EntityID   *string `json:"entity_id"`
 	PagePath   *string `json:"page_path"`
 	SessionID  *string `json:"session_id"`
+	// Search events only.
+	SearchTerm  *string `json:"search_term"`
+	ResultCount *int    `json:"result_count"`
 }
 
 type topViewedResponseItem struct {

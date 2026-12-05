@@ -43,3 +43,7 @@ func (r *fakeEventRepository) TopViewed(ctx context.Context, filter domain.TopVi
 	}
 	return result, nil
 }
+
+func (r *fakeEventRepository) SearchTerms(context.Context, domain.SearchTermFilter) ([]domain.SearchTerm, error) {
+	return nil, nil
+}

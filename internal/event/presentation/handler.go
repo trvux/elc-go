@@ -53,6 +53,9 @@ func (h *EventHandler) Create(w http.ResponseWriter, r *http.Request) {
 		EntityID:   req.EntityID,
 		PagePath:   req.PagePath,
 		SessionID:  req.SessionID,
+
+		SearchTerm:  req.SearchTerm,
+		ResultCount: req.ResultCount,
 	})
 	if err != nil {
 		httpserver.WriteError(w, err)

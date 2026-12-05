@@ -239,6 +239,7 @@ func main() {
 	eventRepo := eventinfra.NewPostgresEventRepository(pool)
 	eventHandler := eventpresentation.NewEventHandler(eventRepo)
 	eventpresentation.RegisterRoutes(router, eventHandler)
+	eventpresentation.RegisterSearchTermRoutes(router, eventHandler, tokenIssuer)
 
 	brandRepo := brandinfra.NewPostgresBrandRepository(pool)
 	brandHandler := brandpresentation.NewBrandHandler(brandRepo)

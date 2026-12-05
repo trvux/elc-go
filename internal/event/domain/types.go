@@ -29,11 +29,13 @@ const (
 	// GA4 "recommended" event name, but matches the GA4 key event of the
 	// same name already configured as a primary Ads conversion goal.
 	EventQualifyLead EventName = "qualify_lead"
+	// EventSearch is a product search on the website — GA4's name for it.
+	EventSearch EventName = "search"
 )
 
 func (n EventName) IsValid() bool {
 	switch n {
-	case EventViewItem, EventGenerateLead, EventQualifyLead:
+	case EventViewItem, EventGenerateLead, EventQualifyLead, EventSearch:
 		return true
 	default:
 		return false
@@ -70,7 +72,11 @@ type Event struct {
 	pagePath   *string
 	sessionID  *string
 	createdAt  time.Time
+	// resultCount is set for searches only.
+	resultCount *int
 }
+
+func (e *Event) ResultCount() *int { return e.resultCount }
 
 // NewEvent validates and creates a new Event from a public tracking call.
 func NewEvent(name EventName, entityType *EntityType, entityID, pagePath, sessionID *string) (*Event, error) {
@@ -124,6 +130,9 @@ type CreateEventInput struct {
 	EntityID   *string
 	PagePath   *string
 	SessionID  *string
+	// Search events only.
+	SearchTerm  *string
+	ResultCount *int
 }
 
 // TopViewedFilter bounds the "most viewed" aggregation (dashboard panel).
