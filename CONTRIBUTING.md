@@ -6,7 +6,7 @@
 
 issue → branch → commit → PR → CI xanh → review → squash merge → deploy
 
-**Merge vào `main` là deploy lên server thật.**
+**Merge vào `main` là deploy lên server thật**, trừ PR chỉ đổi file `.md` hoặc thư mục `docs/`.
 
 1. **Issue.** Hai dòng: chuyện gì, xong khi nào.
 2. **Trình trước khi sửa** (ghi trong issue): code hiện chạy thế nào, khó ở đâu, định đổi gì.
