@@ -101,6 +101,8 @@ func TestProductSearch(t *testing.T) {
 		"zzbrand x×y":               {},                                        // unaccent turns × into a regex "*"
 		"zzbrand （treo":             {"wall115", "wall15", "wall25"},
 		"zzbrand 800×300":           {},
+		"zzbrand 1.5 ngựa":          {"duct15", "wall15"},
+		"zzbrand 2,5ngua":           {"wall25"},
 		"???":                       {}, // a search with no word matches nothing, not everything
 	} {
 		if got := search(q); !slices.Equal(got, want) {

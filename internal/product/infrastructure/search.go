@@ -77,13 +77,15 @@ const minRunesForTypo = 5
 
 var (
 	decimalComma = regexp.MustCompile(`(\d),(\d)`)
+	horsepower   = regexp.MustCompile(`(?i)(\d) *(?:ngựa|ngua)`) // spoken "hp"
 	spacedUnit   = regexp.MustCompile(`(?i)(\d) +(hp|btu)\b`)
 	measure      = regexp.MustCompile(`(?i)^(\d+(?:\.\d+)?)(hp|btu)?$`)
 )
 
-// searchWords splits a query, reading "1,5 HP" as the single word "1.5HP".
+// searchWords splits a query, reading "1,5 HP" and "1,5 ngựa" as the single word "1.5HP".
 func searchWords(query string) []string {
-	query = spacedUnit.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "$1$2")
+	query = horsepower.ReplaceAllString(decimalComma.ReplaceAllString(query, "$1.$2"), "${1}hp")
+	query = spacedUnit.ReplaceAllString(query, "$1$2")
 	words := []string{}
 	for _, w := range strings.Fields(query) {
 		notWord := func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) }
