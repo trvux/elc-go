@@ -29,10 +29,11 @@ type ChangeListener interface {
 
 // RoutingFeed keeps the current routing table and hands it to subscribers.
 type RoutingFeed struct {
-	source   RoutingSource
-	listener ChangeListener
-	retry    time.Duration
-	onError  func(error)
+	readTimeout time.Duration
+	source      RoutingSource
+	listener    ChangeListener
+	retry       time.Duration
+	onError     func(error)
 
 	loadMu   sync.Mutex // one read at a time, so an older table never overwrites a newer one
 	retrying bool       // guarded by loadMu
@@ -44,7 +45,7 @@ type RoutingFeed struct {
 }
 
 func NewRoutingFeed(src RoutingSource, l ChangeListener, retry time.Duration, onError func(error)) *RoutingFeed {
-	return &RoutingFeed{source: src, listener: l, retry: retry, onError: onError, subs: map[chan Snapshot]struct{}{}}
+	return &RoutingFeed{readTimeout: 5 * time.Second, source: src, listener: l, retry: retry, onError: onError, subs: map[chan Snapshot]struct{}{}}
 }
 
 // Run listens until ctx ends, listening again after a lost connection.
@@ -68,7 +69,10 @@ func (f *RoutingFeed) Run(ctx context.Context) {
 func (f *RoutingFeed) reload(ctx context.Context) {
 	f.loadMu.Lock()
 	defer f.loadMu.Unlock()
-	rows, err := f.source.RoutingRows(ctx)
+	// A read that hangs would otherwise stop all updates without a word.
+	readCtx, cancel := context.WithTimeout(ctx, f.readTimeout)
+	defer cancel()
+	rows, err := f.source.RoutingRows(readCtx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return

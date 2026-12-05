@@ -215,3 +215,34 @@ func TestRoutingFailedReadIsRetried(t *testing.T) {
 	h.src.set("/two", nil)
 	receive(t, ch, "/two")
 }
+
+// hangingRouting never answers unless its context ends.
+type hangingRouting struct{}
+
+func (hangingRouting) RoutingRows(ctx context.Context) ([]domain.RouteRow, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestRoutingHungReadIsAbandoned(t *testing.T) {
+	failed := make(chan error, 1)
+	l := &fakeListener{change: make(chan struct{}), drop: make(chan struct{}), handled: make(chan struct{}, 16)}
+	feed := NewRoutingFeed(hangingRouting{}, l, time.Hour, func(err error) {
+		select {
+		case failed <- err:
+		default:
+		}
+	})
+	feed.readTimeout = 10 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go feed.Run(ctx)
+	select {
+	case err := <-failed:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("got %v, want deadline exceeded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("a hung read was never abandoned")
+	}
+}

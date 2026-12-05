@@ -37,6 +37,11 @@ func TestFlattenRedirects(t *testing.T) {
 		{"vietnamese source", []RouteRow{redirect("/máy-lạnh", "/c"), redirect("/m%C3%A1y", "/c")},
 			[]RouteRedirect{{"/m%C3%A1y", "/c"}, {"/máy-lạnh", "/c"}}},
 		{"too long", long, longWant},
+		{"md of dead page", []RouteRow{redirect("/a", "/d.md"), row("/d", StatusGone)}, []RouteRedirect{}},
+		{"md of live page", []RouteRow{redirect("/a", "/c.md"), row("/c", StatusLive)}, []RouteRedirect{{"/a", "/c.md"}}},
+		{"index.md follows the root", []RouteRow{redirect("/a", "/index.md"), row("/", StatusDraft)}, []RouteRedirect{}},
+		{"live wins over its slash twin", []RouteRow{row("/a", StatusLive), redirect("/a/", "/b")}, []RouteRedirect{}},
+		{"live wins in either order", []RouteRow{redirect("/a/", "/b"), row("/a", StatusLive)}, []RouteRedirect{}},
 		{"empty", nil, []RouteRedirect{}},
 	}
 	for _, c := range cases {

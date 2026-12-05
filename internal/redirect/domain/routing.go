@@ -29,7 +29,10 @@ func FlattenRedirects(rows []RouteRow) []RouteRedirect {
 	next := map[string]string{}
 	for _, r := range rows {
 		path := trimSlash(r.Path)
-		status[path] = r.Status
+		// "/a" and "/a/" are one address: live wins, whatever order the rows come in.
+		if status[path] != StatusLive {
+			status[path] = r.Status
+		}
 		if r.Status != StatusRedirect {
 			continue
 		}
@@ -42,11 +45,14 @@ func FlattenRedirects(rows []RouteRow) []RouteRedirect {
 
 	out := []RouteRedirect{}
 	for from, to := range next {
+		if status[from] == StatusLive {
+			continue
+		}
 		end, ok := chainEnd(next, to)
 		if !ok {
 			continue
 		}
-		if s, known := status[end]; known && s != StatusLive {
+		if s, known := status[basePage(end)]; known && s != StatusLive {
 			continue
 		}
 		out = append(out, RouteRedirect{From: from, To: end})
@@ -69,6 +75,18 @@ func chainEnd(next map[string]string, path string) (string, bool) {
 		path = to
 	}
 	return "", false
+}
+
+// basePage is the page a Markdown twin is made from: "/a.md" is "/a", "/index.md" is "/".
+func basePage(path string) string {
+	base, ok := strings.CutSuffix(path, ".md")
+	if !ok || isExternal(path) {
+		return path
+	}
+	if base == "/index" {
+		return "/"
+	}
+	return base
 }
 
 func isExternal(target string) bool { return strings.HasPrefix(target, "http") }
