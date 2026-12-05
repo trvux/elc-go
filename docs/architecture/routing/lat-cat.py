@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Sinh TIEN-DO.md từ trạng thái issue và PR trên GitHub. Chạy: python3 lat-cat.py"""
-import json, pathlib, subprocess
+"""Ghi bảng tiến độ vào issue trvux/elc-temp#64 từ trạng thái issue và PR. Chạy: python3 lat-cat.py"""
+import json, subprocess
 
 GO, WEB = "trvux/elc-go", "trvux/elc-temp"
 LAYERS = ["Database", "Go API", "Next router", "Trang, admin", "Server"]
@@ -63,7 +63,7 @@ def done(steps):
     return f"{sum(mark(s) == '✅' for s in steps)}/{len(steps)}"
 
 
-out = ["# Tiến độ lát cắt", "", "Sinh bằng `python3 lat-cat.py`, đừng sửa tay. ✅ xong, 🔄 đang có PR, ⬜ chưa.", "",
+out = ["# Tiến độ lát cắt", "", "Sinh bằng `python3 lat-cat.py` (elc-go, `docs/architecture/routing/`), đừng sửa tay. ✅ xong, 🔄 đang có PR, ⬜ chưa.", "",
        "- **Lát dọc:** một kết quả dùng được, xuyên từ database tới server.",
        "- **Lát ngang:** một tầng kỹ thuật, phục vụ nhiều lát dọc.", "",
        "## Dọc nhân ngang (lát hệ thống 1)", "",
@@ -78,4 +78,10 @@ out += [f"| {s} | {STEPS[s][0]} | {link(s)} |" for s in STEPS]
 out += ["", "Thứ tự: 1.1 đến 1.6, rồi 1.8, 1.9. 1.7 sau 1.5. 1.10 xong trước 1.5.", "",
         "## Toàn hệ thống", "", "| Lát | Phạm vi | Trạng thái |", "|---|---|---|"]
 out += [f"| {n} | {name} | {state} |" for n, name, state in SYSTEM]
-pathlib.Path(__file__).with_name("TIEN-DO.md").write_text("\n".join(out) + "\n")
+# chỉ thay phần giữa hai dấu mốc, giữ nguyên chữ người viết trong issue
+START, END = "<!-- tien-do -->", "<!-- /tien-do -->"
+body = gh("issue", "view", "64", "-R", WEB, "--json", "body")["body"]
+before, _, rest = body.partition(START)
+after = rest.partition(END)[2]
+new = before.rstrip() + "\n\n" + START + "\n" + "\n".join(out) + "\n" + END + after
+subprocess.run(["gh", "issue", "edit", "64", "-R", WEB, "--body-file", "-"], input=new, text=True, check=True)

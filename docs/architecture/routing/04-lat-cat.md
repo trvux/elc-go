@@ -28,4 +28,4 @@ Thứ tự chạy: 1.1 đến 1.6, rồi 1.8, 1.9; 1.7 làm lúc nào cũng đư
 
 Cảnh báo web sập và đầy đĩa vẫn ở elc-go#9, nên dùng chung đường gửi.
 
-Trạng thái từng bước: [TIEN-DO.md](TIEN-DO.md).
+Trạng thái từng bước: trvux/elc-temp#64 (cập nhật bằng `python3 lat-cat.py`).
