@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -244,5 +245,36 @@ func TestRoutingHungReadIsAbandoned(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("a hung read was never abandoned")
+	}
+}
+
+func TestRoutingLivePathAloneMakesANewVersion(t *testing.T) {
+	h := start(t)
+	ch, cancel := h.feed.Subscribe()
+	defer cancel()
+	first := receive(t, ch, "/one")
+	h.src.mu.Lock()
+	h.src.rows = append(h.src.rows, domain.RouteRow{Path: "/new", Status: domain.StatusLive})
+	h.src.mu.Unlock()
+	h.l.change <- struct{}{}
+	h.waitHandled(t)
+	if second := receive(t, ch, "/one"); second.Version == first.Version || len(second.Live) != 1 {
+		t.Fatalf("got %+v after %+v", second, first)
+	}
+}
+
+// The 0.2 client reads version and redirects[{from,to}]; the new lists sit beside them.
+func TestSnapshotJSON(t *testing.T) {
+	h := start(t)
+	ch, cancel := h.feed.Subscribe()
+	defer cancel()
+	s := receive(t, ch, "/one")
+	body, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"version":"` + s.Version + `","redirects":[{"from":"/a","to":"/one"}],"live":[],"gone":[]}`
+	if string(body) != want {
+		t.Fatalf("got %s, want %s", body, want)
 	}
 }

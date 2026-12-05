@@ -52,3 +52,39 @@ func TestFlattenRedirects(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildRouteTable(t *testing.T) {
+	row := func(path string, s URLStatus) RouteRow { return RouteRow{Path: path, Status: s} }
+	redirect := func(from, to string) RouteRow { return RouteRow{Path: from, Status: StatusRedirect, Target: to} }
+	kept := func(path string, s URLStatus) RouteRow { return RouteRow{Path: path, Status: s, KeepGone: true} }
+	table := func(redirects []RouteRedirect, live, gone []string) RouteTable {
+		return RouteTable{Redirects: append([]RouteRedirect{}, redirects...), Live: append([]string{}, live...), Gone: append([]string{}, gone...)}
+	}
+	cases := []struct {
+		name string
+		in   []RouteRow
+		want RouteTable
+	}{
+		{"empty lists are not nil", nil, table(nil, nil, nil)},
+		{"each status in its list", []RouteRow{row("/l", StatusLive), redirect("/r", "/l"), row("/g", StatusGone),
+			kept("/k", StatusDraft), row("/d", StatusDraft), row("/u", StatusUndecided)},
+			table([]RouteRedirect{{"/r", "/l"}}, []string{"/l"}, []string{"/g", "/k"})},
+		{"sorted, slash dropped, no twins", []RouteRow{row("/b/", StatusLive), row("/a", StatusLive), row("/a/", StatusLive),
+			row("/g/", StatusGone), row("/g", StatusGone)}, table(nil, []string{"/a", "/b"}, []string{"/g"})},
+		{"live beats redirect and gone", []RouteRow{redirect("/a/", "/b"), row("/a", StatusLive), row("/c/", StatusGone), row("/c", StatusLive)},
+			table(nil, []string{"/a", "/c"}, nil)},
+		{"redirect beats gone", []RouteRow{row("/a", StatusGone), redirect("/a/", "/x")},
+			table([]RouteRedirect{{"/a", "/x"}}, nil, nil)},
+		{"dropped redirect is nowhere", []RouteRow{redirect("/a", "/a2"), redirect("/a2", "/a"), redirect("/b", "/dead"), row("/dead", StatusGone)},
+			table(nil, nil, []string{"/dead"})},
+		{"dropped redirect leaves its gone twin", []RouteRow{row("/a", StatusGone), redirect("/a/", "/dead"), row("/dead", StatusGone)},
+			table(nil, nil, []string{"/a", "/dead"})},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := BuildRouteTable(c.in); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}

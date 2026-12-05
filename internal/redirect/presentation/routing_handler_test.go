@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -46,12 +47,15 @@ func row(from, to string) []domain.RouteRow {
 	return []domain.RouteRow{{Path: from, Status: domain.StatusRedirect, Target: to}}
 }
 
-func newStream(t *testing.T) *stream {
+// newStream serves a feed whose heartbeat is too long to show up unless a test asks.
+func newStream(t *testing.T) *stream { return newBeatingStream(t, time.Hour, time.Second) }
+
+func newBeatingStream(t *testing.T, heartbeat, writeTimeout time.Duration) *stream {
 	t.Helper()
 	s := &stream{rows: make(routingRows, 4), change: make(changes), done: make(chan struct{}, 4)}
 	s.feed = application.NewRoutingFeed(s.rows, s.change, time.Second, func(error) {})
 	r := httpserver.New(zap.NewNop())
-	RegisterRoutingRoutes(r, s.feed)
+	RegisterRoutingRoutes(r, s.feed, heartbeat, writeTimeout)
 	s.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.ServeHTTP(w, req)
 		s.done <- struct{}{}
@@ -78,25 +82,102 @@ func (s *stream) open(t *testing.T) (*http.Response, *bufio.Reader, context.Canc
 	return res, bufio.NewReader(res.Body), cancel
 }
 
-func readEvent(t *testing.T, r *bufio.Reader) application.Snapshot {
+// readBlock reads up to the next blank line.
+func readBlock(t *testing.T, r *bufio.Reader) []string {
 	t.Helper()
 	var lines []string
-	for range 3 {
+	for {
 		line, err := r.ReadString('\n')
 		if err != nil {
 			t.Fatalf("read: %v (got %q)", err, lines)
 		}
+		if line == "\n" {
+			return lines
+		}
 		lines = append(lines, strings.TrimSuffix(line, "\n"))
 	}
-	data, ok := strings.CutPrefix(lines[1], "data: ")
-	if lines[0] != "event: table" || !ok || lines[2] != "" {
+}
+
+// readEvent returns the next table, skipping heartbeats.
+func readEvent(t *testing.T, r *bufio.Reader) application.Snapshot {
+	t.Helper()
+	lines := readBlock(t, r)
+	for len(lines) == 1 && strings.HasPrefix(lines[0], ":") {
+		lines = readBlock(t, r)
+	}
+	if len(lines) != 2 || lines[0] != "event: table" || !strings.HasPrefix(lines[1], "data: ") {
 		t.Fatalf("not a table event: %q", lines)
 	}
 	var snap application.Snapshot
-	if err := json.Unmarshal([]byte(data), &snap); err != nil {
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[1], "data: ")), &snap); err != nil {
 		t.Fatal(err)
 	}
 	return snap
+}
+
+func wantBeats(t *testing.T, r *bufio.Reader, count int) {
+	t.Helper()
+	for range count {
+		if lines := readBlock(t, r); len(lines) != 1 || lines[0] != ": ping" {
+			t.Fatalf("not a heartbeat: %q", lines)
+		}
+	}
+}
+
+// Beats keep coming long after the write timeout: the deadline is per write.
+func TestStreamBeatsWhileNothingChanges(t *testing.T) {
+	s := newBeatingStream(t, 20*time.Millisecond, 50*time.Millisecond)
+	_, body, _ := s.open(t)
+	readEvent(t, body)
+	wantBeats(t, body, 8)
+}
+
+func TestStreamBeatsWhileAReadHangs(t *testing.T) {
+	s := newBeatingStream(t, 20*time.Millisecond, time.Second)
+	_, body, _ := s.open(t)
+	readEvent(t, body)
+	s.change <- struct{}{} // no rows queued: the read does not return
+	wantBeats(t, body, 5)
+	s.rows <- row("/a", "/two")
+	if next := readEvent(t, body); next.Redirects[0].To != "/two" {
+		t.Fatalf("table %+v", next)
+	}
+}
+
+// stuckWriter is a client that stopped reading: a write returns only at its deadline.
+type stuckWriter struct {
+	header   http.Header
+	deadline time.Time
+}
+
+func (w *stuckWriter) Header() http.Header { return w.header }
+func (w *stuckWriter) WriteHeader(int)     {}
+func (w *stuckWriter) FlushError() error   { return nil }
+func (w *stuckWriter) SetWriteDeadline(d time.Time) error {
+	w.deadline = d
+	return nil
+}
+func (w *stuckWriter) Write([]byte) (int, error) {
+	if w.deadline.IsZero() {
+		select {} // no deadline: blocks for ever
+	}
+	time.Sleep(time.Until(w.deadline))
+	return 0, os.ErrDeadlineExceeded
+}
+
+func TestStreamDropsAClientThatStopsReading(t *testing.T) {
+	s := newStream(t)
+	returned := make(chan struct{})
+	go func() {
+		routingStream(s.feed, time.Hour, 30*time.Millisecond)(
+			&stuckWriter{header: http.Header{}}, httptest.NewRequest(http.MethodGet, "/routing-stream", nil))
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("handler still blocked on a client that stopped reading")
+	}
 }
 
 func TestStreamSendsTableThenUpdate(t *testing.T) {

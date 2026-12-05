@@ -13,8 +13,8 @@ import (
 
 // Snapshot is the whole routing table at one moment.
 type Snapshot struct {
-	Version   string                 `json:"version"`
-	Redirects []domain.RouteRedirect `json:"redirects"`
+	Version string `json:"version"`
+	domain.RouteTable
 }
 
 type RoutingSource interface {
@@ -91,17 +91,17 @@ func (f *RoutingFeed) reload(ctx context.Context) {
 		}
 		return
 	}
-	f.publish(domain.FlattenRedirects(rows))
+	f.publish(domain.BuildRouteTable(rows))
 }
 
-func (f *RoutingFeed) publish(redirects []domain.RouteRedirect) {
-	body, err := json.Marshal(redirects)
+func (f *RoutingFeed) publish(table domain.RouteTable) {
+	body, err := json.Marshal(table)
 	if err != nil {
 		f.onError(err)
 		return
 	}
 	sum := sha256.Sum256(body)
-	next := Snapshot{Version: hex.EncodeToString(sum[:])[:12], Redirects: redirects}
+	next := Snapshot{Version: hex.EncodeToString(sum[:])[:12], RouteTable: table}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()

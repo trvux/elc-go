@@ -11,14 +11,53 @@ const maxRedirectHops = 10
 
 // RouteRow is what routing needs from one URL ledger row.
 type RouteRow struct {
-	Path   string
-	Status URLStatus
-	Target string
+	Path     string
+	Status   URLStatus
+	Target   string
+	KeepGone bool
 }
 
 type RouteRedirect struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// RouteTable is what the web app routes by. A path is in one list at most. No list is nil.
+type RouteTable struct {
+	Redirects []RouteRedirect `json:"redirects"`
+	Live      []string        `json:"live"`
+	Gone      []string        `json:"gone"`
+}
+
+// BuildRouteTable drops the redirects that cannot be followed first, then gives each
+// path to live, redirect or gone, in that order. Gone is `gone` and a draft that still
+// carries the 410 decision. Only the trailing slash is folded here: other spellings of
+// one path are the web app's lookup key to fold.
+func BuildRouteTable(rows []RouteRow) RouteTable {
+	t := RouteTable{Redirects: FlattenRedirects(rows), Live: []string{}, Gone: []string{}}
+	taken := map[string]bool{}
+	for _, r := range t.Redirects {
+		taken[r.From] = true
+	}
+	for _, r := range rows {
+		if r.Status == StatusLive {
+			t.Live = append(t.Live, trimSlash(r.Path))
+		}
+	}
+	slices.Sort(t.Live)
+	t.Live = slices.Compact(t.Live)
+	// FlattenRedirects never starts a redirect on a live path.
+	for _, path := range t.Live {
+		taken[path] = true
+	}
+	for _, r := range rows {
+		if path := trimSlash(r.Path); (r.Status == StatusGone || r.Status == StatusDraft && r.KeepGone) && !taken[path] {
+			t.Gone = append(t.Gone, path)
+		}
+	}
+	slices.Sort(t.Gone)
+	t.Gone = slices.Compact(t.Gone)
+	return t
 }
 
 // FlattenRedirects points every redirect at the end of its chain, sorted by source.

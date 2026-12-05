@@ -95,3 +95,15 @@ func TestRoutingRows(t *testing.T) {
 		t.Fatalf("%v missing from %d rows", want, len(rows))
 	}
 }
+
+func TestRoutingRowsCarryKeepGone(t *testing.T) {
+	pool := routingPool(t)
+	exec(t, pool, `INSERT INTO urls (path, status, keep_gone) VALUES ($1, 'draft', true)`, zzPath)
+	rows, err := NewPostgresRepository(pool).RoutingRows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (domain.RouteRow{Path: zzPath, Status: domain.StatusDraft, KeepGone: true}); !slices.Contains(rows, want) {
+		t.Fatalf("%v missing from %d rows", want, len(rows))
+	}
+}
