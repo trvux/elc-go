@@ -8,22 +8,35 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
+  # Lối thoát khi bị chốt chặn: chạy tay thì không kiểm PR. Xem CONTRIBUTING.md.
+  workflow_dispatch:
 
 jobs:
   # Chốt chặn trước khi lên server: commit phải đến từ PR đã merge, và phải
   # build/test qua. Job deploy không chạy nếu job này đỏ.
   verify:
+    # Chạy tay trên branch khác sẽ đưa code chưa merge lên server.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
 
-      - name: Require a merged pull request
+      - name: Require a merged pull request for every new commit
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./scripts/require-merged-pr.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+        run: |
+          deployed=$(gh run list -R "$GITHUB_REPOSITORY" --workflow deploy.yml \
+            --branch main --status success --limit 1 --json headSha --jq '.[0].headSha // empty')
+          ./scripts/require-merged-pr.sh "$GITHUB_REPOSITORY" "$deployed" "$GITHUB_SHA"
+
+      - name: Record a manual deploy
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "::warning::Deploy tay, bỏ qua kiểm tra PR. Người chạy $GITHUB_ACTOR, commit $GITHUB_SHA."
 
       - uses: actions/setup-go@v5
         with:
