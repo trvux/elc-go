@@ -22,13 +22,16 @@ const phoneDigits = 9
 
 var (
 	longRun = regexp.MustCompile(`\d{8,}`)
+	// mobile is a number starting 03/05/07/08/09, checked before capacities are
+	// set aside: its own groups may look like one ("0909 100 000").
+	mobile = regexp.MustCompile(`(?:^|\D)0[35789](?:[^\d\pL]{0,3}\d){8}`)
 	// capacity is a round BTU figure: "9000", "12.000", "48 000", "120 000".
-	capacity = regexp.MustCompile(`\b(?:[1-9]\d?[ .,]?\d00|1\d0[ .,]?000)\b`)
+	capacity = regexp.MustCompile(`\b(?:[1-9]\d?[ .,]?\d00|1\d0[ .,]?000)(?:btu\b|\b)`)
 )
 
 // personal reports what a shopper may have typed about themselves.
 func personal(term string) bool {
-	if strings.Contains(term, "@") || longRun.MatchString(term) {
+	if strings.Contains(term, "@") || longRun.MatchString(term) || mobile.MatchString(term) {
 		return true
 	}
 	digits := 0
