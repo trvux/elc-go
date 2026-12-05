@@ -22,9 +22,9 @@ const phoneDigits = 9
 
 var (
 	longRun = regexp.MustCompile(`\d{8,}`)
-	// mobile is a number starting 03/05/07/08/09, checked before capacities are
+	// mobile is a number starting 03/05/07/08/09 (or 84 then 3/5/7/8/9), checked before capacities are
 	// set aside: its own groups may look like one ("0909 100 000").
-	mobile = regexp.MustCompile(`(?:^|\D)0[35789](?:[^\d\pL]{0,3}\d){8}`)
+	mobile = regexp.MustCompile(`(?:^|\D)(?:0|84[^\d\pL]{0,3})[35789](?:[^\d\pL]{0,3}\d){8}`)
 	// capacity is a round BTU figure: "9000", "12.000", "48 000", "120 000".
 	capacity = regexp.MustCompile(`\b(?:[1-9]\d?[ .,]?\d00|1\d0[ .,]?000)(?:btu\b|\b)`)
 )
