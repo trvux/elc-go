@@ -25,7 +25,8 @@ func (s URLStatus) IsValid() bool {
 	}
 }
 
-// Decision is what staff may say about a path nothing answers.
+// Decision is what staff may say about a path nothing answers. The database also marks
+// a path gone by itself when what answered it disappears (migration 000006).
 type Decision string
 
 const (

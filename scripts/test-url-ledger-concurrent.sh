@@ -19,3 +19,16 @@ wait
 got=$(q "select status from urls where path = '/tin-tuc/zz-race'")
 [ "$got" = live ] || { echo "FAIL: published page is recorded as '$got'"; exit 1; }
 echo "ok  concurrent publish and redirect"
+
+# session 1 publishes and holds its transaction; session 2 removes the redirect on that path meanwhile
+clean
+q "insert into news (title, slug, content, is_published) values ('t', 'zz-race', '{}'::jsonb, false);"
+q "insert into redirects (from_path, to_path) values ('/tin-tuc/zz-race', '/tin-tuc');"
+q "begin; update news set is_published = true where slug = 'zz-race'; select pg_sleep(3); commit;" >/dev/null &
+sleep 1
+q "delete from redirects where from_path = '/tin-tuc/zz-race';"
+wait
+
+got=$(q "select status || ' ' || keep_gone from urls where path = '/tin-tuc/zz-race'")
+[ "$got" = "live false" ] || { echo "FAIL: published page is recorded as '$got'"; exit 1; }
+echo "ok  concurrent publish and redirect removal"
