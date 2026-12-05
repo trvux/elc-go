@@ -34,7 +34,15 @@ SELECT pg_temp.expect('/tin-tuc/zz-ledger-b', 'live', 'restore');
 DELETE FROM news WHERE slug = 'zz-ledger-b';
 SELECT pg_temp.expect('/tin-tuc/zz-ledger-b', 'undecided', 'hard delete keeps the row');
 
+-- a decision also survives a spell as a draft
+UPDATE urls SET status = 'gone' WHERE path = '/tin-tuc/zz-ledger-b';
+INSERT INTO news (title, slug, content, is_published) VALUES ('t', 'zz-ledger-b', '{}'::jsonb, false);
+SELECT pg_temp.expect('/tin-tuc/zz-ledger-b', 'draft', 'draft over a decision');
+DELETE FROM news WHERE slug = 'zz-ledger-b';
+SELECT pg_temp.expect('/tin-tuc/zz-ledger-b', 'gone', 'decision survives a draft');
+
 -- redirects: add, switch off, switch on, remove
+UPDATE urls SET status = 'undecided', keep_gone = false WHERE path = '/tin-tuc/zz-ledger-b';
 INSERT INTO redirects (from_path, to_path) VALUES ('/tin-tuc/zz-ledger-b', '/tin-tuc');
 SELECT pg_temp.expect('/tin-tuc/zz-ledger-b', 'redirect', 'redirect added');
 UPDATE redirects SET is_active = false WHERE from_path = '/tin-tuc/zz-ledger-b';
