@@ -90,13 +90,14 @@ func (r *PostgresEventRepository) SearchTerms(ctx context.Context, filter domain
 func searchTerms(ctx context.Context, q querier, filter domain.SearchTermFilter) ([]domain.SearchTerm, error) {
 	rows, err := q.Query(ctx, `
 		SELECT event_label,
+		       COALESCE(page_path, ''),
 		       COUNT(*),
 		       COUNT(*) FILTER (WHERE (metadata->>'results')::int = 0),
 		       (array_agg((metadata->>'results')::int ORDER BY created_at DESC))[1],
 		       MAX(created_at)
 		FROM tracking_events
 		WHERE event_name = $1 AND created_at >= $2 AND event_label IS NOT NULL
-		GROUP BY event_label
+		GROUP BY event_label, COALESCE(page_path, '')
 		HAVING NOT $3 OR COUNT(*) FILTER (WHERE (metadata->>'results')::int = 0) > 0
 		ORDER BY COUNT(*) DESC, MAX(created_at) DESC
 		LIMIT $4
@@ -109,7 +110,7 @@ func searchTerms(ctx context.Context, q querier, filter domain.SearchTermFilter)
 	result := []domain.SearchTerm{}
 	for rows.Next() {
 		var t domain.SearchTerm
-		if err := rows.Scan(&t.Term, &t.Searches, &t.ZeroResults, &t.LastResults, &t.LastAt); err != nil {
+		if err := rows.Scan(&t.Term, &t.PagePath, &t.Searches, &t.ZeroResults, &t.LastResults, &t.LastAt); err != nil {
 			return nil, fmt.Errorf("event repository searchTerms scan: %w", err)
 		}
 		result = append(result, t)

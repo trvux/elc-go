@@ -27,9 +27,14 @@ func logSearch(t *testing.T, term string, results int) []*domain.Event {
 // One spelling per term, so the counts add up.
 func TestLogEvent_SearchStoresTheNormalizedTerm(t *testing.T) {
 	for term, want := range map[string]string{
-		"  Daikin   1.5HP ": "daikin 1.5hp",
-		"9000-12000 btu":    "9000-12000 btu",
-		"12 000 btu":        "12 000 btu",
+		"  Daikin   1.5HP ":        "daikin 1.5hp",
+		"9000-12000 btu":           "9000-12000 btu",
+		"12 000 btu":               "12 000 btu",
+		"84 000 - 96 000 btu":      "84 000 - 96 000 btu",
+		"120 000 - 150 000 btu":    "120 000 - 150 000 btu",
+		"1.0 9000 12000 btu":       "1.0 9000 12000 btu",
+		"fbfc125dvm9 rzfc125":      "fbfc125dvm9 rzfc125",
+		"1.0 - 1.5 - 2.0 - 2.5 hp": "1.0 - 1.5 - 2.0 - 2.5 hp",
 		// Capacities must not look like phone numbers.
 		"12.000 - 24.000 btu":      "12.000 - 24.000 btu",
 		"48 000 - 60 000 btu":      "48 000 - 60 000 btu",
@@ -48,6 +53,8 @@ func TestLogEvent_SearchDropsPersonalOrUselessTerms(t *testing.T) {
 	for _, term := range []string{
 		"0901234567", "090 123 4567", "090.123.4567", "+84 90 123 4567", "gọi em 0901-234-567",
 		"a@b.com", "12345678",
+		"090 - - 1234567", "0901 . - . 234567", "0901 và 234567", "090x123x4567", "９０１２３４５６７８",
+		"9 012 345 678", "901.234.567", "0901 234 500",
 		"5 090 123 4567", "12.090 123 4567", "quận 7 090 123 4567",
 		"(090) 123 4567", "(090)1234567", "+84 (0)901 234 567", "0901 - 234 - 567", "090,123,4567",
 		"090/123/4567", "090_123_4567", "090–123–4567", "84 901 234 567", "sdt0901 234 567",

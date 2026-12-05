@@ -33,8 +33,12 @@ func TestSearchTerms(t *testing.T) {
 	for _, s := range []struct {
 		term    string
 		results int
-	}{{"zz found", 4}, {"zz found", 2}, {"zz found", 2}, {"zz missing", 0}} {
-		event, keep, err := domain.NewSearchEvent(&s.term, &s.results, nil, nil)
+		page    string
+	}{
+		{"zz found", 4, "/san-pham/may-lanh"}, {"zz found", 2, "/san-pham/may-lanh"}, {"zz found", 2, "/san-pham/may-lanh"},
+		{"zz missing", 0, "/san-pham/lg"},
+	} {
+		event, keep, err := domain.NewSearchEvent(&s.term, &s.results, &s.page, nil)
 		if err != nil || !keep {
 			t.Fatal(keep, err)
 		}
@@ -48,8 +52,19 @@ func TestSearchTerms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 2 || all[0].Term != "zz found" || all[0].Searches != 3 || all[0].ZeroResults != 0 {
+	if len(all) != 2 || all[0].PagePath != "/san-pham/may-lanh" || all[0].Term != "zz found" || all[0].Searches != 3 || all[0].ZeroResults != 0 {
 		t.Errorf("all: %+v", all)
+	}
+	other, results, page := "zz found", 0, "/san-pham/lg"
+	event, _, _ := domain.NewSearchEvent(&other, &results, &page, nil)
+	if err := createEvent(ctx, tx, event); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := searchTerms(ctx, tx, domain.SearchTermFilter{Since: since, Limit: 10}); err != nil || len(rows) != 3 {
+		t.Errorf("per page: %+v %v", rows, err)
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM tracking_events WHERE event_name = 'search' AND event_label = 'zz found' AND page_path = $1", page); err != nil {
+		t.Fatal(err)
 	}
 	zero, err := searchTerms(ctx, tx, domain.SearchTermFilter{Since: since, Limit: 10, ZeroOnly: true})
 	if err != nil {
