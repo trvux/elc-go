@@ -62,13 +62,17 @@ type URL struct {
 	EntityTable string // empty when no content ever owned it
 	Note        string
 	ChangedAt   time.Time
+	// NoindexReason is filled by ListURLs, for live paths only.
+	NoindexReason NoindexReason
 }
 
 type URLFilter struct {
 	Status URLStatus // empty = every status
 	Search string    // matches path
-	Limit  int
-	Offset int
+	// Noindex keeps only live paths served noindex.
+	Noindex bool
+	Limit   int
+	Offset  int
 }
 
 // URLPage is one page of the ledger. Counts is per status for the same search,
@@ -77,6 +81,8 @@ type URLPage struct {
 	Items  []*URL
 	Total  int
 	Counts map[URLStatus]int
+	// Noindex is the number of noindex paths for the same search.
+	Noindex int
 }
 
 type URLRepository interface {

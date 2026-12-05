@@ -39,12 +39,16 @@ type urlResponse struct {
 	EntityTable string    `json:"entity_table"`
 	Note        string    `json:"note"`
 	ChangedAt   time.Time `json:"changed_at"`
+	// Only the list fills it.
+	NoindexReason string `json:"noindex_reason,omitempty"`
 }
 
 type urlListResponse struct {
 	Items  []urlResponse            `json:"items"`
 	Total  int                      `json:"total"`
 	Counts map[domain.URLStatus]int `json:"counts"`
+	// Noindex is the number of noindex paths for the same search.
+	Noindex int `json:"noindex"`
 }
 
 type decisionRequest struct {
@@ -57,13 +61,14 @@ func toURLResponse(u *domain.URL) urlResponse {
 	return urlResponse{
 		Path: u.Path, Status: string(u.Status), KeepGone: u.KeepGone, Target: u.Target,
 		EntityTable: u.EntityTable, Note: u.Note, ChangedAt: u.ChangedAt,
+		NoindexReason: string(u.NoindexReason),
 	}
 }
 
 func (h *URLHandler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page, _ := strconv.Atoi(q.Get("page"))
-	result, err := application.ListURLs(r.Context(), h.repo, q.Get("status"), q.Get("q"), page)
+	result, err := application.ListURLs(r.Context(), h.repo, q.Get("status"), q.Get("q"), q.Get("noindex") == "true", page)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
@@ -72,7 +77,7 @@ func (h *URLHandler) List(w http.ResponseWriter, r *http.Request) {
 	for i, u := range result.Items {
 		out[i] = toURLResponse(u)
 	}
-	httpserver.WriteJSON(w, http.StatusOK, urlListResponse{Items: out, Total: result.Total, Counts: result.Counts})
+	httpserver.WriteJSON(w, http.StatusOK, urlListResponse{Items: out, Total: result.Total, Counts: result.Counts, Noindex: result.Noindex})
 }
 
 func (h *URLHandler) Decide(w http.ResponseWriter, r *http.Request) {

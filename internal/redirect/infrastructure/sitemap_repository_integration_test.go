@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/trvux/elc-go/internal/redirect/domain"
 )
 
 // Everything runs in one transaction that is rolled back; the ledger triggers
@@ -73,5 +75,41 @@ func TestSitemapEntries(t *testing.T) {
 		if got[path] != group {
 			t.Errorf("%s: got group %q, want %q", path, got[path], group)
 		}
+	}
+
+	reasons := map[string]domain.NoindexReason{
+		"/san-pham/zz-group":              "",
+		"/san-pham/zz-group-empty":        domain.NoindexNoProducts,
+		"/san-pham/zz-cat-hidden":         domain.NoindexHidden,
+		"/san-pham/zz-brand-empty":        domain.NoindexNoProducts,
+		"/san-pham/zz-hp-empty":           domain.NoindexNoProducts,
+		"/san-pham/zz-product-hidden-cat": "",
+		"/san-pham/zz-not-in-ledger":      "",
+	}
+	for path, reason := range reasons {
+		got, err := noindexReason(ctx, tx, path)
+		if err != nil || got != reason {
+			t.Errorf("%s: got reason %q (%v), want %q", path, got, err, reason)
+		}
+	}
+
+	page, err := listURLs(ctx, tx, domain.URLFilter{Search: "/zz-", Noindex: true, Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]domain.NoindexReason{}
+	for _, u := range page.Items {
+		listed[u.Path] = u.NoindexReason
+	}
+	// zz-cat-empty, zz-cat-hidden, zz-group-empty, zz-brand-empty, zz-hp-empty
+	if page.Total != 5 || page.Noindex != 5 || len(listed) != 5 || listed["/san-pham/zz-cat-hidden"] != domain.NoindexHidden {
+		t.Errorf("noindex list: total=%d count=%d items=%v", page.Total, page.Noindex, listed)
+	}
+	all, err := listURLs(ctx, tx, domain.URLFilter{Search: "/zz-", Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all.Noindex != 5 || all.Total <= 5 {
+		t.Errorf("unfiltered: total=%d noindex=%d", all.Total, all.Noindex)
 	}
 }

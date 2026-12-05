@@ -7,6 +7,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/trvux/elc-go/internal/redirect/application"
 	"github.com/trvux/elc-go/internal/redirect/domain"
 )
 
@@ -18,9 +19,10 @@ func NewSitemapHandler(repo domain.SitemapRepository) *SitemapHandler {
 	return &SitemapHandler{repo: repo}
 }
 
-// RegisterSitemapRoutes mounts the public list the web app builds its sitemap from.
+// RegisterSitemapRoutes mounts what the web app builds its sitemap and robots tags from.
 func RegisterSitemapRoutes(r chi.Router, h *SitemapHandler) {
 	r.Get("/sitemap", h.List)
+	r.Get("/indexability", h.Indexability)
 }
 
 type sitemapEntryResponse struct {
@@ -40,4 +42,18 @@ func (h *SitemapHandler) List(w http.ResponseWriter, r *http.Request) {
 		items[i] = sitemapEntryResponse{Path: e.Path, Group: string(e.Group), LastMod: e.LastMod}
 	}
 	httpserver.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+type indexabilityResponse struct {
+	Index  bool   `json:"index"`
+	Reason string `json:"reason,omitempty"`
+}
+
+func (h *SitemapHandler) Indexability(w http.ResponseWriter, r *http.Request) {
+	reason, err := application.NoindexReason(r.Context(), h.repo, r.URL.Query().Get("path"))
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, indexabilityResponse{Index: reason == "", Reason: string(reason)})
 }

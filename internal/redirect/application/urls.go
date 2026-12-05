@@ -20,7 +20,7 @@ func invalidText(field string) error {
 }
 
 // ListURLs returns one page (1-based) of the URL ledger.
-func ListURLs(ctx context.Context, repo domain.URLRepository, status, search string, page int) (*domain.URLPage, error) {
+func ListURLs(ctx context.Context, repo domain.URLRepository, status, search string, noindex bool, page int) (*domain.URLPage, error) {
 	s := domain.URLStatus(status)
 	if s != "" && !s.IsValid() {
 		return nil, apperr.NewValidationError("validation failed", map[string][]string{"status": {"trạng thái không hợp lệ"}})
@@ -30,9 +30,17 @@ func ListURLs(ctx context.Context, repo domain.URLRepository, status, search str
 	}
 	page = min(max(page, 1), maxURLPage)
 	return repo.ListURLs(ctx, domain.URLFilter{
-		Status: s, Search: strings.TrimSpace(search),
+		Status: s, Search: strings.TrimSpace(search), Noindex: noindex,
 		Limit: DefaultPageSize, Offset: (page - 1) * DefaultPageSize,
 	})
+}
+
+// NoindexReason takes the path exactly as the ledger stores it.
+func NoindexReason(ctx context.Context, repo domain.SitemapRepository, path string) (domain.NoindexReason, error) {
+	if !strings.HasPrefix(path, "/") || !storable(path) {
+		return "", apperr.NewValidationError("validation failed", map[string][]string{"path": {"đường dẫn không hợp lệ"}})
+	}
+	return repo.NoindexReason(ctx, path)
 }
 
 // DecideURL takes the path exactly as the ledger stores it.
