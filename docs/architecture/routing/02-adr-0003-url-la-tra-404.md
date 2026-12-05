@@ -7,7 +7,7 @@ Thiết kế đã duyệt trả 410 cho mọi URL không có trong bảng, kế 
 
 ## Quyết định
 1. Router quyết theo thứ tự: trang tĩnh, file `public/`, route metadata của bản build → đi tiếp; redirect → 308; dòng `gone`, hoặc `draft` còn `keep_gone` → 410; mẫu dò quét → 404 ngắn; còn lại đi tiếp, Next trả 404. Khoá tra: giải mã `%XX` theo từng đoạn (không giải `%2F`), chuẩn NFC, bỏ `/` cuối, bỏ query. `/x.md` tra theo `/x`.
-2. Bỏ ngưỡng 300 / 85%. Vẫn giữ: bảng sai định dạng hoặc có đường dẫn trùng thì từ chối; chưa có bảng thì đi tiếp.
+2. Bỏ ngưỡng 300 / 85%. Vẫn giữ: bảng sai định dạng hoặc có đường dẫn trùng (xem "Sửa đổi: đường dẫn trùng") thì từ chối; chưa có bảng thì đi tiếp.
 3. Bỏ luật chữ hoa 410 (đi tiếp, Next trả 404).
 4. Router không cần danh sách trang tĩnh để cho qua, nhưng vẫn đọc trang tĩnh, file `public/`, route metadata từ bản build (không khai tay) để redirect và `gone` không đè lên chúng. Trang tĩnh thắng, ghi log một lần mỗi bản bảng, hiện ở `/admin/routing`. (Khác Vercel, giống `live.py` hiện nay.)
 5. PR CI so với `main` và in danh sách trang tĩnh bị mất. Job deploy, trước `rsync`, hỏi bảng `urls` trên server: trang bị mất nào chưa có redirect hoặc `gone` thì dừng deploy.
@@ -42,3 +42,17 @@ Giữ 410 theo danh sách sống và giữ ngưỡng: ít đổi hành vi, nhưn
 - Bản lưu bảng nằm ngoài thư mục deploy (`rsync --delete` xoá), ví dụ `/var/lib/elc-routing/`.
 - `/agent-md`: ADR 0002 đã thấy với `HOSTNAME=127.0.0.1`, rewrite tự gọi lại chính mình và Proxy chạy lần hai, nên chặn `/agent-md/*` sẽ chặn cả lượt gọi lại. Trước 1.2: dựng đích rewrite bằng `URL` thường với host:port tiến trình đang nghe (không dùng `nextUrl.clone()`), thử trên bản standalone; không được thì đổi `HOSTNAME=localhost` thành việc riêng. Sau đó `/agent-md/*` gọi thẳng từ ngoài trả 404.
 - `elc-temp` chạy test TypeScript trong CI trước bước 0.2 (trvux/elc-temp#75).
+
+## Sửa đổi: đường dẫn trùng (chủ dự án duyệt 2026-12-06)
+Khoá tra gộp nhiều cách viết của một đường dẫn (NFC, NFD, `%XX`), còn Go chỉ gộp `/` cuối. Từ chối mọi khoá trùng thì một cặp như vậy làm Next kẹt ở bảng cũ.
+
+| Hai dòng cùng khoá | Next làm |
+|---|---|
+| khác danh sách | theo `live`, rồi `redirect`, rồi `gone`; ghi log |
+| cùng là redirect, cùng đích | nhận một |
+| cùng là redirect, khác đích | từ chối cả bảng, giữ bản cũ |
+
+Ngày duyệt, production có 8 cặp NFD/NFC (trvux/elc-temp#82), cùng trạng thái, cùng đích.
+
+## Bản gửi: redirect nào được gửi (chủ dự án duyệt 2026-12-06)
+Go chỉ gửi redirect đi được tới nơi. Redirect vòng, hoặc đích là trang `urls` biết không đang sống, không nằm trong danh sách nào, nên Next trả 404. Lý do bỏ được giải thích ở trang kiểm URL (bước 1.4).

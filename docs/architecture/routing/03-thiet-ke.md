@@ -35,7 +35,7 @@ flowchart TD
 | Phát bảng | Go đẩy toàn bộ bảng qua kết nối giữ lâu, có nhịp |
 | Tra | bộ nhớ trong Next Proxy |
 | Dự phòng | bản lưu đĩa; không có bảng thì cho đi tiếp |
-| Chặn bảng xấu | sai định dạng hoặc trùng đường dẫn thì từ chối |
+| Chặn bảng xấu | sai định dạng, hoặc một đường dẫn redirect tới hai đích, thì từ chối (ADR 0003, "Sửa đổi: đường dẫn trùng") |
 | Kiểm soát | trang trạng thái, kiểm URL, header, log, cảnh báo, nháp, phiên bản |
 
 Đã chốt thêm: trang tự tra loại và ID từ `urls` theo đường dẫn; đường dẫn duy nhất do database chặn (ADR 0002). Bắt buộc tuân theo: mục "Định tuyến URL" trong `CLAUDE.md` của hai repo.
@@ -66,7 +66,7 @@ Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; m
 | Kết nối treo | **bắt buộc**: Go gửi nhịp định kỳ, Next nối lại khi im quá 3 nhịp (đã thử) |
 | Next khởi động lại, Go chết | nạp bản lưu trên đĩa |
 | Không có cả hai | cho mọi URL đi tiếp, báo động. **Không bao giờ 410 khi chưa có bảng** |
-| Bảng mới sai định dạng hoặc trùng đường dẫn | từ chối, giữ bản cũ, báo động |
+| Bảng mới sai định dạng, hoặc một đường dẫn redirect tới hai đích | từ chối, giữ bản cũ, báo động |
 | Router có lỗi | công tắc `ROUTING=off`: đi tiếp hết; trang nội dung vẫn dựng được vì không cần router |
 
 308 trả `Cache-Control: public, max-age=300`: redirect sai sống tối đa 5 phút. 410 trả `no-store` như nay. 404 không được cache dài.
