@@ -241,7 +241,7 @@ func main() {
 	routingCtx, stopRouting := context.WithCancel(context.Background())
 	defer stopRouting()
 	go routingFeed.Run(routingCtx)
-	redirectpresentation.RegisterRoutingRoutes(router, routingFeed)
+	redirectpresentation.RegisterRoutingRoutes(router, routingFeed, 10*time.Second, 10*time.Second)
 
 	eventRepo := eventinfra.NewPostgresEventRepository(pool)
 	eventHandler := eventpresentation.NewEventHandler(eventRepo)
