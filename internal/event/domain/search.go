@@ -19,8 +19,9 @@ var (
 	// Vietnamese phone number however it is punctuated, or 8+ digits in a row.
 	personal = regexp.MustCompile(`@|(?:^|\D)(?:84|0)(?:[^\d\pL]{0,3}\d){8,}|\d{8,}`)
 	// thousands is "12.000" or "48 000": joined before the check, so that two
-	// capacities side by side are not read as a phone number.
-	thousands = regexp.MustCompile(`\b([1-9]\d?)[ .,](\d{3})\b`)
+	// capacities side by side are not read as a phone number. Only round ones, so
+	// the "090" of a number after "quận 7" is left alone.
+	thousands = regexp.MustCompile(`\b([1-9]\d?)[ .,](\d00)\b`)
 )
 
 // NewSearchEvent keeps the term, lower-cased and single-spaced, where a viewed
