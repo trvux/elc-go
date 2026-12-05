@@ -110,7 +110,7 @@ func TestProductSearch(t *testing.T) {
 		"zzbrand 2 HP rưỡi":         {"wall25"},
 		"zzbrand 12.000 btu":        {"duct15", "wall15"},
 		"zzbrand 24000btu":          {"wall25"}, // 2.5hp or 3hp
-		"24000btu qkvgas":            {"wall25"}, // description only: either size, not both
+		"24000btu qkvgas":           {"wall25"}, // description only: either size, not both
 		"???":                       {},         // a search with no word matches nothing, not everything
 	} {
 		if got := search(q); !slices.Equal(got, want) {
