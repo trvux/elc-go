@@ -557,6 +557,9 @@ const (
 // structured attribute system (attribute_definitions/product_attribute_values)
 // after the original free-text-spec-based facet/search system was removed.
 type ProductFilter struct {
+	// SearchIDs is Search resolved to product ids by the repository, once per
+	// request; nil means there is no search.
+	SearchIDs   []string
 	CategoryID  *string
 	CategoryIDs []string
 	// CategorySlugs filters by category slug instead of ID — for callers
