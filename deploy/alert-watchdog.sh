@@ -52,6 +52,7 @@ admin_emails() {
     email=${entry%%:*}
     role=admin
     case $entry in *:*) role=${entry#*:} ;; esac
+    role=$(printf '%s' "$role" | tr '[:upper:]' '[:lower:]')
     case $role in admin | super_admin) printf '%s\n' "$email" ;; esac
   done
 }
