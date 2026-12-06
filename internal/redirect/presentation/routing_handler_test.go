@@ -71,9 +71,14 @@ func newBeatingStream(t *testing.T, heartbeat, writeTimeout time.Duration) *stre
 
 func (s *stream) open(t *testing.T) (*http.Response, *bufio.Reader, context.CancelFunc) {
 	t.Helper()
+	return s.openAt(t, "/routing-stream")
+}
+
+func (s *stream) openAt(t *testing.T, path string) (*http.Response, *bufio.Reader, context.CancelFunc) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	t.Cleanup(cancel)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.server.URL+"/routing-stream", nil)
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, s.server.URL+path, nil)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -217,5 +222,44 @@ func TestStreamClientDisconnectUnsubscribes(t *testing.T) {
 	case <-s.done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("handler still running after the client left")
+	}
+}
+
+func TestStreamSendsTheTableWhateverHaveSays(t *testing.T) {
+	for _, have := range []string{"", "?have=", "?have=not-a-version", "?have=aaaaaaaaaaaa", "?have=%zz"} {
+		s := newStream(t)
+		_, body, _ := s.openAt(t, "/routing-stream"+have)
+		if snap := readEvent(t, body); snap.Version == "" {
+			t.Errorf("have %q: no table", have)
+		}
+	}
+}
+
+// A web app that got the new table and keeps its connection through a heartbeat is not stale.
+func TestAnAppThatReceivedTheNewTableAndStaysIsNotReportedStale(t *testing.T) {
+	s := newBeatingStream(t, 20*time.Millisecond, time.Second)
+	reports := make(chan string, 16)
+	s.feed.WatchHealth(context.Background(), 150*time.Millisecond, func(key string, down bool, _ string) {
+		if down {
+			reports <- key
+		}
+	})
+	_, body, _ := s.open(t)
+	readEvent(t, body)
+	s.rows <- row("/a", "/two")
+	s.change <- struct{}{}
+	if snap := readEvent(t, body); snap.Redirects[0].To != "/two" {
+		t.Fatalf("got %+v", snap)
+	}
+	deadline := time.After(600 * time.Millisecond)
+	for {
+		select {
+		case key := <-reports:
+			t.Fatalf("reported %s", key)
+		case <-deadline:
+			return
+		default:
+			readBlock(t, body) // keep reading the beats
+		}
 	}
 }

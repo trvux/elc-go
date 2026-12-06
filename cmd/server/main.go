@@ -171,7 +171,7 @@ func main() {
 		roleNames[email] = string(role)
 	}
 	alerts := alert.Build(alert.ConfigFromEnv(os.Getenv, roleNames), alertMailer, log)
-	_ = alerts // used by the routing health watch (next PR)
+	startedAt := time.Now()
 
 	authHandler := authpresentation.NewAuthHandler(
 		authUserRepo, authTokenRepo, authSessionRepo, googleAuth, tokenIssuer, emailSender, adminRoles,
@@ -251,6 +251,10 @@ func main() {
 		2*time.Second, func(err error) { log.Warn("routing feed", zap.Error(err)) })
 	routingCtx, stopRouting := context.WithCancel(context.Background())
 	defer stopRouting()
+	// Nobody listening, somebody holding an old table, or the table unreadable for a minute: tell people.
+	routingFeed.WatchHealth(routingCtx, time.Minute, func(key string, down bool, _ string) {
+		alerts.Report(routingCtx, key, down, redirectapplication.HealthText(key, down, time.Since(startedAt)))
+	})
 	go routingFeed.Run(routingCtx)
 	redirectpresentation.RegisterRoutingRoutes(router, routingFeed, 10*time.Second, 10*time.Second)
 
