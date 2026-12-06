@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"mime"
 	"net"
 	"net/smtp"
 	"time"
@@ -74,8 +75,7 @@ func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken
 // goroutine ever exists to leak. See
 // docs/rfc/2026-09-02-backend-code-review-round2.md §3.5.
 func (s *SMTPEmailSender) send(ctx context.Context, to, subject, body string) error {
-	msg := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
-		s.from, to, subject, body)
+	msg := buildMessage(s.from, to, subject, body)
 	addr := s.host + ":" + s.port
 
 	deadline := time.Now().Add(smtpSendTimeout)
@@ -146,6 +146,14 @@ func (s *SMTPEmailSender) send(ctx context.Context, to, subject, body string) er
 		return fmt.Errorf("smtp close body: %w", err)
 	}
 	return client.Quit()
+}
+
+// buildMessage is the whole mail as it goes over SMTP. A header line must be ASCII (RFC 5322), so
+// a subject with Vietnamese letters is RFC 2047 encoded; the same encoding turns a line break in
+// the subject into escape characters, so a subject can never start another header.
+func buildMessage(from, to, subject, body string) string {
+	return fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
+		from, to, mime.QEncoding.Encode("utf-8", subject), body)
 }
 
 // LogEmailSender is the fallback used when SMTP isn't configured (local dev
