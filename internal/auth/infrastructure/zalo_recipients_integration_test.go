@@ -4,6 +4,7 @@ package infrastructure
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -169,5 +170,63 @@ func TestZaloRepositoryLinkRules(t *testing.T) {
 	}
 	if n := countRows(t, pool, `SELECT (SELECT count(*) FROM zalo_recipients WHERE user_id IN ($1,$2)) + (SELECT count(*) FROM zalo_link_codes WHERE user_id IN ($1,$2))`, a, b); n != 0 {
 		t.Errorf("%d rows left after unlink", n)
+	}
+}
+
+// Two chats sending the same code at the same moment: the row lock lets exactly one win.
+func TestZaloTwoChatsSendingTheSameCodeLinkOnce(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	repo := NewPostgresZaloLinkRepository(pool)
+	uid := mustSeedUserID(ctx, t, pool)
+	if err := repo.ReplaceCode(ctx, uid, "zz-h-race", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	results := make(chan domain.ZaloLinkResult, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		go func() {
+			<-start
+			res, err := repo.Link(ctx, "zz-h-race", fmt.Sprintf("zz-race-chat-%d", i), "x", time.Now())
+			if err != nil {
+				t.Error(err)
+			}
+			results <- res
+		}()
+	}
+	close(start)
+	won := 0
+	for i := 0; i < n; i++ {
+		if (<-results).Outcome == domain.ZaloLinkedNow {
+			won++
+		}
+	}
+	if won != 1 {
+		t.Errorf("%d chats linked with one code, want exactly 1", won)
+	}
+	if c := countRows(t, pool, `SELECT count(*) FROM zalo_recipients WHERE user_id = $1`, uid); c != 1 {
+		t.Errorf("%d recipient rows, want 1", c)
+	}
+}
+
+func TestZaloMovingToAnotherChatReportsTheOldOne(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	repo := NewPostgresZaloLinkRepository(pool)
+	uid := mustSeedUserID(ctx, t, pool)
+	now := time.Now()
+	for i, chat := range []string{"zz-old-chat", "zz-new-chat"} {
+		h := fmt.Sprintf("zz-h-move-%d", i)
+		if err := repo.ReplaceCode(ctx, uid, h, now.Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		res, err := repo.Link(ctx, h, chat, "x", now)
+		if err != nil || res.Outcome != domain.ZaloLinkedNow {
+			t.Fatalf("%s: %+v, %v", chat, res, err)
+		}
+		if want := map[int]string{0: "", 1: "zz-old-chat"}[i]; res.ReplacedChatID != want {
+			t.Errorf("%s: replaced %q, want %q", chat, res.ReplacedChatID, want)
+		}
 	}
 }

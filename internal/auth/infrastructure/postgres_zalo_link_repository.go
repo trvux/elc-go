@@ -80,6 +80,12 @@ func (r *PostgresZaloLinkRepository) Link(ctx context.Context, codeHash, chatID,
 		return named(domain.ZaloChatTaken), nil
 	}
 
+	var previous string
+	err = tx.QueryRow(ctx, `SELECT chat_id FROM zalo_recipients WHERE user_id = $1`, userID).Scan(&previous)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+
 	_, err = tx.Exec(ctx, `
 		INSERT INTO zalo_recipients (user_id, chat_id, display_name, linked_at) VALUES ($1, $2, NULLIF($3, ''), $4)
 		ON CONFLICT (user_id) DO UPDATE SET chat_id = EXCLUDED.chat_id, display_name = EXCLUDED.display_name, linked_at = EXCLUDED.linked_at`,
@@ -97,7 +103,11 @@ func (r *PostgresZaloLinkRepository) Link(ctx context.Context, codeHash, chatID,
 	if err := tx.Commit(ctx); err != nil {
 		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
 	}
-	return named(domain.ZaloLinkedNow), nil
+	res := named(domain.ZaloLinkedNow)
+	if previous != chatID {
+		res.ReplacedChatID = previous
+	}
+	return res, nil
 }
 
 func (r *PostgresZaloLinkRepository) GetLink(ctx context.Context, userID string) (bool, string, error) {
