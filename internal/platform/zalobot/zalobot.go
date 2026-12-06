@@ -113,6 +113,10 @@ func (c *Client) call(ctx context.Context, method string, in map[string]string) 
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 
+	// A proxy may answer 408 with a page, not JSON; the status alone says "nothing new".
+	if resp.StatusCode == http.StatusRequestTimeout && method == "getUpdates" {
+		return nil, ErrNoUpdates
+	}
 	var body struct {
 		OK          bool            `json:"ok"`
 		ErrorCode   int             `json:"error_code"`

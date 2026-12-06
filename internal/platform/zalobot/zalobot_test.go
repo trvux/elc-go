@@ -123,6 +123,7 @@ func TestGetUpdates408MeansNoUpdates(t *testing.T) {
 	}{
 		"in the body": {200, `{"ok":false,"error_code":408,"description":"timeout"}`},
 		"as status":   {408, `{"ok":false,"description":"timeout"}`},
+		"not JSON":    {408, `<html>Request Timeout</html>`},
 	} {
 		srv, _ := serve(t, tc.status, tc.body)
 		_, err := New(srv.URL, testToken, srv.Client()).GetUpdates(context.Background(), 1)
