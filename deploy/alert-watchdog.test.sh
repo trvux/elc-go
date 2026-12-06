@@ -13,9 +13,11 @@ PASSWORD=SECRET-PASSWORD-456
 
 cat >"$work/docker" <<'EOF'
 #!/usr/bin/env bash
+_events() { exec "$0" _events; }
 case $1 in
-  inspect) echo "${FAKE_INSPECT:-running healthy}" ;;
-  events)
+  inspect) if [ "${FAKE_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; echo "${FAKE_INSPECT:-running healthy}" ;;
+  events) if [ "${FAKE_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; _events ;;
+  _events)
     while IFS= read -r line; do
       case $line in sleep\ *) sleep "${line#sleep }" ;; *) echo "$line" ;; esac
     done <"$FAKE_EVENTS"
@@ -112,12 +114,12 @@ events "sleep 1"
 FAKE_INSPECT="running unhealthy" run 5
 check "restarting while still unhealthy after an alert does not alert again" "$(is "$(zalo)$(mail)" "00")"
 
-# Docker down: the stream ends at once and systemd restarts us. The second start must stay quiet.
+# Docker down: its error text goes to stderr and the stream ends. systemd restarts us; the second start must stay quiet.
 rm -f "$work/state" "$work/lost"
 events "sleep 0"
-FAKE_HOLD=1 FAKE_INSPECT="" run 3
+FAKE_DEAD=1 run 3
 first=$(zalo)
-FAKE_HOLD=1 run 3
+FAKE_DEAD=1 run 3
 check "a second start while the stream is still lost sends nothing more" "$(is "$(zalo)" 0)"
 check "the first start did tell once" "$(is "$first" 1)"
 
@@ -127,6 +129,20 @@ printf 'SMTP_PASSWORD=ab$cd;(`x`)\nZALO_BOT_TOKEN="%s"\n' "$TOKEN" >"$work/env"
 events "health_status: unhealthy"
 ENV_FILE="$work/env" run 4
 check "an .env with shell characters is read as text and still alerts" "$(is "$(zalo)" 1)"
+
+# Docker back: the next loss is news again, even if no container event came in between.
+FAKE_INSPECT="running healthy" FAKE_HOLD=2 run 3
+rm -f "$work/pid"
+FAKE_DEAD=1 run 3
+check "after Docker answered again, a new loss is reported again" "$(is "$(zalo)" 1)"
+
+# A .env with Windows line endings must not leave \r in the values.
+rm -f "$work/state" "$work/lost"
+printf 'ZALO_BOT_TOKEN=%s\r\nALERT_ZALO_CHAT_IDS=chat-a\r\n' "$TOKEN" >"$work/env"
+events "health_status: unhealthy"
+ENV_FILE="$work/env" run 4
+grep -q "$TOKEN" "$work/curl.log" 
+check "a CRLF .env gives clean values (token reaches curl without a CR)" "$(is "$(grep -c "$(printf '%s\r' "$TOKEN")" "$work/curl.log")" 0)"
 
 echo
 echo "$pass passed, $fail failed"

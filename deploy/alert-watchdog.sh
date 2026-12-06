@@ -21,6 +21,7 @@ LOST_FILE=${LOST_FILE:-$STATE_FILE.lost}
 # password with $ ( ; or a backtick cannot break or hijack this script.
 if [ -r "$ENV_FILE" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
     case $line in
       ZALO_BOT_TOKEN=* | ALERT_ZALO_CHAT_IDS=* | ADMIN_EMAILS=* | SMTP_HOST=* | SMTP_PORT=* | SMTP_USERNAME=* | SMTP_PASSWORD=* | SMTP_FROM=*)
         key=${line%%=*}
@@ -122,7 +123,7 @@ save() {
 # Open the event stream first, then look at the state now, so nothing falls between the two.
 exec 3< <("$DOCKER" events --filter "container=$CONTAINER" --filter event=health_status \
   --filter event=die --filter event=start --filter event=stop \
-  --format '{{.Action}}' 2>&1)
+  --format '{{.Action}}')
 
 bad=0
 deadline=0
@@ -141,6 +142,7 @@ become_good() {
 }
 
 now=$("$DOCKER" inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER" 2>/dev/null)
+[ -n "$now" ] && rm -f "$LOST_FILE" # Docker answers again, so the next loss is news
 case $now in
   "running healthy") become_good ;;
   *) become_bad ;;
@@ -173,7 +175,6 @@ while true; do
     sleep "$LOST_BACKOFF"
     exit 1
   fi
-  rm -f "$LOST_FILE" # we are reading events again, so the next loss is news
   case $line in
     "health_status: unhealthy" | die | stop) become_bad ;;
     "health_status: healthy") become_good ;;
