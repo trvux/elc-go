@@ -235,11 +235,19 @@ func TestCreatingCodesAndCheckingAreRateLimitedPerUser(t *testing.T) {
 		t.Errorf("another user shares the limit: %d", rec.Code)
 	}
 	checks := map[int]int{}
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 70; i++ {
 		checks[do(t, h, "POST", "/admin/zalo/link/check", "admin", "").Code]++
 	}
-	if checks[200] != 30 || checks[429] != 10 {
-		t.Errorf("checks: %v, want 30 ok then 429", checks)
+	if checks[200] != 60 || checks[429] != 10 {
+		t.Errorf("checks: %v, want 60 ok then 429", checks)
+	}
+}
+
+// The page keeps one check open while the admin sends the code; the handler must not cut a
+// whole long-poll short and call it a timeout.
+func TestTheCheckOutlastsAWholeLongPoll(t *testing.T) {
+	if checkTimeout < application.ZaloPollBudget+10*time.Second {
+		t.Errorf("checkTimeout %v, want well above the Poll budget %v", checkTimeout, application.ZaloPollBudget)
 	}
 }
 
