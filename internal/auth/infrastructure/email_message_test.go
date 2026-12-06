@@ -42,13 +42,15 @@ func TestBuildMessage_LeavesAnASCIISubjectAlone(t *testing.T) {
 	}
 }
 
-// A subject carrying a line break must not start a new header line (header injection).
+// A subject carrying a line break (CRLF or a bare LF or CR) must not start a new header line.
 func TestBuildMessage_ASubjectCannotAddAHeader(t *testing.T) {
-	msg := buildMessage("f@example.com", "t@example.com", "hi\r\nBcc: evil@example.com", "x")
-	header, _, _ := strings.Cut(msg, "\r\n\r\n")
-	for _, l := range strings.Split(header, "\r\n") {
-		if strings.HasPrefix(l, "Bcc:") {
-			t.Fatalf("the subject added a header: %q", l)
+	for _, subject := range []string{"hi\r\nBcc: evil@example.com", "hi\nBcc: evil@example.com", "hi\rBcc: evil@example.com"} {
+		msg := buildMessage("f@example.com", "t@example.com", subject, "x")
+		header, _, _ := strings.Cut(msg, "\r\n\r\n")
+		for _, l := range strings.Split(header, "\r\n") {
+			if strings.HasPrefix(l, "Bcc:") || strings.ContainsAny(l, "\r\n") {
+				t.Fatalf("subject %q added a header or a break: %q", subject, l)
+			}
 		}
 	}
 }
