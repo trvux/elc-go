@@ -18,9 +18,11 @@ WHERE from_path IN (
   AND note = 'legacy-seo-redirect 2026-12-07 (nguon: Googlebot 410)';
 
 -- Deleting a redirect turns its ledger row into `gone` with the automatic note, and 000006 sets
--- keep_gone on it. A path that was already `gone` before this migration keeps answering 410 as it
--- did, so this only removes rows that came from the deletion above and have no owner. A row with
--- any other note was decided by a person and stays.
+-- keep_gone on it. These paths had no `urls` row before the migration, so the rollback removes the
+-- rows instead of leaving eleven 410s behind. This is only safe for a path with no `urls` row before
+-- `up`: a path that was already `gone` with an empty note and no owner would be deleted here and
+-- answer 404. Production has no such row (SELECT on 2026-12-07). A row with any other note was
+-- decided by a person and stays.
 DELETE FROM urls
 WHERE path IN (
     '/dich-vu/thu-mua-may-lanh-cu-gia-cao',

@@ -148,3 +148,52 @@ func TestLegacySEORedirectsRunTwiceAndRollBackClean(t *testing.T) {
 		t.Errorf("%d ledger rows left behind after the rollback (they would answer 410)", got)
 	}
 }
+
+// The rows are written as 'manual' with the migration's note, which is what `down` looks for.
+func TestLegacySEORedirectsAreWrittenAsManualWithTheMigrationNote(t *testing.T) {
+	pool := aliasPool(t)
+	t.Cleanup(func() { runMigration(t, pool, legacyDown) })
+	runMigration(t, pool, legacyUp)
+	var n int
+	err := pool.QueryRow(context.Background(), `SELECT count(*) FROM redirects
+		WHERE from_path = ANY($1) AND source = 'manual' AND note = 'legacy-seo-redirect 2026-12-07 (nguon: Googlebot 410)'`,
+		legacyPaths()).Scan(&n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != len(legacySEORedirects) {
+		t.Errorf("%d rows have source manual and the migration's note, want %d", n, len(legacySEORedirects))
+	}
+}
+
+// A redirect an admin re-created by hand (another note) is not deleted by the rollback.
+func TestLegacySEORedirectsRollbackKeepsAnAdminsRedirect(t *testing.T) {
+	pool := aliasPool(t)
+	ctx := context.Background()
+	const from = "/hang_sx/daikin"
+	t.Cleanup(func() {
+		exec(t, pool, `DELETE FROM redirects WHERE from_path = $1`, from)
+		exec(t, pool, `SELECT elc_url_refresh($1)`, from)
+		runMigration(t, pool, legacyDown)
+		exec(t, pool, `DELETE FROM urls WHERE path = $1`, from)
+	})
+	runMigration(t, pool, legacyUp)
+	exec(t, pool, `UPDATE redirects SET note = 'admin tự sửa' WHERE from_path = $1`, from)
+	runMigration(t, pool, legacyDown)
+
+	var to string
+	if err := pool.QueryRow(ctx, `SELECT to_path FROM redirects WHERE from_path = $1`, from).Scan(&to); err != nil {
+		t.Fatalf("the rollback deleted the admin's redirect: %v", err)
+	}
+	if got := legacyCount(t, "redirects", "from_path"); got != 1 {
+		t.Errorf("%d rows left after the rollback, want only the admin's", got)
+	}
+}
+
+func legacyPaths() []string {
+	paths := make([]string, len(legacySEORedirects))
+	for i, r := range legacySEORedirects {
+		paths[i] = r.from
+	}
+	return paths
+}
