@@ -73,6 +73,9 @@ type ZaloLinkService struct {
 
 	mu    sync.Mutex
 	wrong map[string]*zaloWrong
+	// linkedCh is closed (and replaced) each time a message links a chat, so a Poll waiting for
+	// the lock hears at once that the holder read its message.
+	linkedCh chan struct{}
 }
 
 type zaloWrong struct {
@@ -89,7 +92,7 @@ func NewZaloLinkService(bot domain.ZaloBot, repo domain.ZaloLinkRepository, log 
 		bot: bot, repo: repo, log: log, now: time.Now,
 		budget: ZaloPollBudget, minRemaining: zaloMinLeft, margin: zaloNetMargin, second: time.Second, handleBudget: zaloHandleBudget, replyBudget: zaloReplyBudget, statusBudget: zaloStatusBudget,
 		lock:  make(chan struct{}, 1),
-		wrong: map[string]*zaloWrong{},
+		wrong: map[string]*zaloWrong{}, linkedCh: make(chan struct{}),
 	}
 }
 
@@ -134,25 +137,39 @@ func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error)
 		acquired = true
 	default:
 		waited = true
+	}
+	for !acquired {
+		ch := s.linkedChan()
 		select {
 		case s.lock <- struct{}{}:
 			acquired = true
+		case <-ch:
+			// The holder linked someone. If it was this admin, say so now, not when its wait ends.
+			gctx, gcancel := context.WithTimeout(context.WithoutCancel(ctx), s.statusBudget)
+			linked, _, err := s.repo.GetLink(gctx, userID)
+			gcancel()
+			if err == nil && linked {
+				return true, nil
+			}
 		case <-pollCtx.Done():
 			// Another poll is reading the inbox and may be reading our message too; the database says.
+			return s.status(ctx, userID)
 		}
 	}
-	if acquired {
-		defer func() { <-s.lock }()
-		dl, _ := pollCtx.Deadline()
-		if !waited || time.Until(dl) >= s.minRemaining {
-			if err := s.drain(ctx, pollCtx, userID); err != nil {
-				if ctx.Err() != nil {
-					return false, ctx.Err()
-				}
-				return false, err
+	defer func() { <-s.lock }()
+	dl, _ := pollCtx.Deadline()
+	if !waited || time.Until(dl) >= s.minRemaining {
+		if err := s.drain(ctx, pollCtx, userID); err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
 			}
+			return false, err
 		}
 	}
+	return s.status(ctx, userID)
+}
+
+func (s *ZaloLinkService) status(ctx context.Context, userID string) (bool, error) {
 	sctx, scancel := context.WithTimeout(ctx, s.statusBudget)
 	defer scancel()
 	linked, _, err := s.repo.GetLink(sctx, userID)
@@ -243,6 +260,7 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 		switch res.Outcome {
 		case domain.ZaloLinkedNow:
 			good = true
+			s.announceLinked()
 			s.reply(ctx, u.ChatID, "Đã đăng ký nhận cảnh báo ELC cho tài khoản "+res.AccountName+". Muốn dừng, huỷ trong trang quản trị.")
 			if res.ReplacedChatID != "" {
 				s.reply(ctx, res.ReplacedChatID, "Tài khoản "+res.AccountName+" vừa chuyển nhận cảnh báo ELC sang một Zalo khác. Zalo này sẽ không nhận nữa.")
@@ -259,6 +277,20 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 		s.countWrong(u.ChatID)
 	}
 	return nil
+}
+
+func (s *ZaloLinkService) linkedChan() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.linkedCh
+}
+
+// announceLinked wakes every Poll waiting for the lock.
+func (s *ZaloLinkService) announceLinked() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.linkedCh)
+	s.linkedCh = make(chan struct{})
 }
 
 // reply sends a notice. A failed one does not undo the link, and must not fail the poll.

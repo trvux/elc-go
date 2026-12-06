@@ -343,3 +343,42 @@ func TestRefusalsAreNotCachedEither(t *testing.T) {
 		}
 	}
 }
+
+// The check must hold a whole long-poll: what the service gets is far past the old 30 s, and
+// what the bot gets (a 24 s wait) fits inside it.
+type deadlineLinks struct {
+	fakeLinks
+	left time.Duration
+}
+
+func (d *deadlineLinks) Poll(ctx context.Context, _ string) (bool, error) {
+	dl, _ := ctx.Deadline()
+	d.left = time.Until(dl)
+	return false, nil
+}
+
+func TestCheckGivesPollMoreThanTheOldThirtySeconds(t *testing.T) {
+	d := &deadlineLinks{}
+	do(t, newRouter(NewZaloHandler(d, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	if d.left < 35*time.Second {
+		t.Errorf("Poll got %v, want well over a 24 s wait plus the work after it", d.left)
+	}
+}
+
+type waitBot struct{ wait, left time.Duration }
+
+func (b *waitBot) GetUpdates(ctx context.Context, sec int) ([]domain.ZaloUpdate, error) {
+	dl, _ := ctx.Deadline()
+	b.wait, b.left = time.Duration(sec)*time.Second, time.Until(dl)
+	return nil, domain.ErrZaloNoUpdates
+}
+func (*waitBot) SendMessage(context.Context, string, string) error { return nil }
+
+func TestARealCheckAsksZaloForALongWaitThatFitsItsDeadline(t *testing.T) {
+	b := &waitBot{}
+	svc := application.NewZaloLinkService(b, noLinkRepo{}, zap.NewNop())
+	rec := do(t, newRouter(NewZaloHandler(svc, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	if rec.Code != 200 || b.wait < 20*time.Second || b.wait >= b.left {
+		t.Errorf("code %d, bot asked to wait %v with %v left", rec.Code, b.wait, b.left)
+	}
+}

@@ -99,6 +99,12 @@ func (b *fakeZaloBot) SendMessage(ctx context.Context, chatID, text string) erro
 	return nil
 }
 
+func (b *fakeZaloBot) waitsSeen() []int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]int(nil), b.waits...)
+}
+
 // arrive is a message reaching Zalo now: a waiting call gets it, otherwise it is gone.
 func (b *fakeZaloBot) arrive(u domain.ZaloUpdate) bool {
 	select {
@@ -770,13 +776,45 @@ func TestPollReturnsAsSoonAsTheAdminIsLinked(t *testing.T) {
 	rig := longPollRig(t)
 	code := rig.code(t, "u1")
 	rig.sendAt(30*time.Millisecond, "chat-1", code)
-	start := time.Now()
 	if !rig.poll(t, "u1") {
 		t.Fatal("not linked")
 	}
-	if d := time.Since(start); d > 200*time.Millisecond { // a full wait is 240 ms here
-		t.Errorf("poll took %v after the link, want it to stop at once", d)
+	if len(rig.bot.waits) != 1 {
+		t.Errorf("getUpdates calls %v, want exactly one: the poll must stop once linked", rig.bot.waits)
 	}
+}
+
+// A holds the lock and reads B's code. B, waiting for the lock, must hear it at once, not when
+// A's long wait ends.
+func TestAPollWaitingForTheLockHearsWhenTheHolderLinksIt(t *testing.T) {
+	rig := longPollRig(t)
+	rig.svc.budget = 2 * time.Second
+	c1, c2 := rig.code(t, "u1"), rig.code(t, "u2")
+	aDone := make(chan struct{})
+	go func() { _, _ = rig.svc.Poll(context.Background(), "u1"); close(aDone) }()
+	time.Sleep(30 * time.Millisecond) // A holds the lock, waiting in getUpdates
+	bDone := make(chan bool, 1)
+	go func() { linked, _ := rig.svc.Poll(context.Background(), "u2"); bDone <- linked }()
+	time.Sleep(30 * time.Millisecond) // B waits for the lock
+	rig.sendAt(0, "chat-2", c2)
+	select {
+	case linked := <-bDone:
+		if !linked {
+			t.Fatal("B returned not linked")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("B did not hear that A linked it")
+	}
+	select {
+	case <-aDone:
+		t.Fatal("A ended; the test meant A to still hold the lock")
+	default:
+	}
+	if w := rig.bot.waitsSeen(); len(w) > 2 {
+		t.Errorf("getUpdates calls %v: B must not have called getUpdates itself", w)
+	}
+	rig.sendAt(0, "chat-1", c1)
+	<-aDone
 }
 
 func TestSomeoneElsesMessageDoesNotEndTheWait(t *testing.T) {
@@ -801,6 +839,24 @@ func TestEachWaitFitsInWhatIsLeftOfTheBudget(t *testing.T) {
 	}
 	if len(rig.bot.waits) != 1 || rig.bot.waits[0] > 7 || rig.bot.waits[0] < 5 {
 		t.Errorf("waits %v, want one wait of about 7 s that ends before the deadline", rig.bot.waits)
+	}
+}
+
+func TestAWaitingPollKeepsWaitingWhenTheHoldersMessageWasNotForIt(t *testing.T) {
+	rig := longPollRig(t)
+	rig.svc.budget = 600 * time.Millisecond
+	c1 := rig.code(t, "u1")
+	rig.code(t, "u2")
+	aDone := make(chan struct{})
+	go func() { _, _ = rig.svc.Poll(context.Background(), "u1"); close(aDone) }()
+	time.Sleep(30 * time.Millisecond)
+	bDone := make(chan bool, 1)
+	go func() { linked, _ := rig.svc.Poll(context.Background(), "u2"); bDone <- linked }()
+	time.Sleep(30 * time.Millisecond)
+	rig.sendAt(0, "chat-1", c1) // A's own code: B is woken, finds itself not linked, waits on
+	<-aDone
+	if linked := <-bDone; linked {
+		t.Fatal("B linked by someone else's code")
 	}
 }
 
