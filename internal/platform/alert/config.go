@@ -9,7 +9,8 @@ import (
 	"go.uber.org/zap"
 )
 
-const zaloAPIBase = "https://bot-api.zaloplatforms.com"
+// ZaloAPIBase is the Zalo Bot API root, shared with the account-linking client built in main.
+const ZaloAPIBase = "https://bot-api.zaloplatforms.com"
 
 // emailSubject is fixed so mail filters can pick the alerts out.
 const emailSubject = "[ELC] Cảnh báo hệ thống"
@@ -54,7 +55,7 @@ func Build(cfg Config, mailer TextMailer, log *zap.Logger) *Notifier {
 			log.Warn("alerts: ALERT_ZALO_CHAT_IDS empty and no linked recipients, Zalo has nobody to tell")
 		}
 		to := Union(cfg.ZaloChatIDs, cfg.ZaloLinked, log)
-		channels = append(channels, NewZaloBot(zaloAPIBase, cfg.ZaloToken, to, &http.Client{Timeout: sendTimeout}))
+		channels = append(channels, NewZaloBot(ZaloAPIBase, cfg.ZaloToken, to, &http.Client{Timeout: sendTimeout}))
 	}
 	switch {
 	case mailer == nil:

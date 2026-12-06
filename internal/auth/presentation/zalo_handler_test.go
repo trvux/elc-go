@@ -1,0 +1,266 @@
+package presentation
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/trvux/elc-go/internal/platform/httpserver"
+)
+
+const secretToken = "SECRET-TOKEN-123"
+
+// tokens: the bearer string is the role, the user id is "u-<role>".
+type fakeVerifier struct{}
+
+func (fakeVerifier) Verify(tok string) (httpserver.Claims, error) {
+	if tok == "" || tok == "bad" {
+		return httpserver.Claims{}, errors.New("bad token")
+	}
+	return httpserver.Claims{UserID: "u-" + tok, Role: tok}, nil
+}
+
+type fakeLinks struct {
+	mu        sync.Mutex
+	calls     []string // "method:user"
+	pollErr   error
+	pollWait  bool // block until the context ends
+	linked    bool
+	name      string
+	codeErr   error
+	unlinkErr error
+}
+
+func (f *fakeLinks) rec(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
+func (f *fakeLinks) got() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *fakeLinks) NewCode(_ context.Context, uid string) (string, time.Time, error) {
+	f.rec("NewCode:" + uid)
+	return "ELC-7K3MQ9XA", time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC), f.codeErr
+}
+func (f *fakeLinks) Poll(ctx context.Context, uid string) (bool, error) {
+	f.rec("Poll:" + uid)
+	if f.pollWait {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return f.linked, f.pollErr
+}
+func (f *fakeLinks) Status(_ context.Context, uid string) (bool, string, error) {
+	f.rec("Status:" + uid)
+	return f.linked, f.name, nil
+}
+func (f *fakeLinks) Unlink(_ context.Context, uid string) error {
+	f.rec("Unlink:" + uid)
+	return f.unlinkErr
+}
+
+func newRouter(h *ZaloHandler) http.Handler {
+	r := chi.NewRouter()
+	RegisterZaloRoutes(r, h, fakeVerifier{})
+	return r
+}
+
+func do(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func decode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+		t.Fatalf("body %q is not JSON: %v", rec.Body.String(), err)
+	}
+	return m
+}
+
+var allRoutes = [][2]string{
+	{"POST", "/admin/zalo/link"}, {"POST", "/admin/zalo/link/check"}, {"GET", "/admin/zalo/me"}, {"DELETE", "/admin/zalo/me"},
+}
+
+func TestAUserRoleCannotCreateACodeOrTouchAnyZaloRoute(t *testing.T) {
+	f := &fakeLinks{}
+	h := newRouter(NewZaloHandler(f, "elcbot"))
+	for _, role := range []string{"user", "member"} {
+		for _, rt := range allRoutes {
+			if rec := do(t, h, rt[0], rt[1], role, ""); rec.Code != http.StatusForbidden {
+				t.Errorf("%s %s %s: %d, want 403", role, rt[0], rt[1], rec.Code)
+			}
+		}
+	}
+	for _, rt := range allRoutes {
+		if rec := do(t, h, rt[0], rt[1], "", ""); rec.Code != http.StatusUnauthorized {
+			t.Errorf("anonymous %s %s: %d, want 401", rt[0], rt[1], rec.Code)
+		}
+	}
+	if len(f.got()) != 0 {
+		t.Errorf("the service was called: %v", f.got())
+	}
+}
+
+func TestAdminAndSuperAdminCreateACodeForThemselvesOnly(t *testing.T) {
+	for _, role := range []string{"admin", "super_admin"} {
+		f := &fakeLinks{}
+		rec := do(t, newRouter(NewZaloHandler(f, "elcbot")), "POST", "/admin/zalo/link", role, `{"user_id":"someone-else"}`)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", role, rec.Code, rec.Body)
+		}
+		m := decode(t, rec)
+		if m["code"] != "ELC-7K3MQ9XA" || m["expires_at"] != "2026-12-07T10:00:00Z" || m["bot_url"] != "https://zalo.me/elcbot" {
+			t.Errorf("%s: body %v", role, m)
+		}
+		if rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("a code must not be cached: %q", rec.Header().Get("Cache-Control"))
+		}
+		if got := f.got(); len(got) != 1 || got[0] != "NewCode:u-"+role {
+			t.Errorf("%s: calls %v, want only its own id from the token", role, got)
+		}
+	}
+}
+
+func TestNoBotUsernameMeansNoBotLink(t *testing.T) {
+	for _, name := range []string{"", "bad name/../x"} {
+		m := decode(t, do(t, newRouter(NewZaloHandler(&fakeLinks{}, name)), "POST", "/admin/zalo/link", "admin", ""))
+		if _, has := m["bot_url"]; has {
+			t.Errorf("username %q gave a link: %v", name, m["bot_url"])
+		}
+	}
+}
+
+func TestAnAdminCannotUnlinkAnotherAdmin(t *testing.T) {
+	f := &fakeLinks{}
+	h := newRouter(NewZaloHandler(f, ""))
+	// the only DELETE takes the id from the token: ids in the query or body change nothing
+	if rec := do(t, h, "DELETE", "/admin/zalo/me?id=u-victim&user_id=u-victim", "admin", `{"id":"u-victim","user_id":"u-victim"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("got %d", rec.Code)
+	}
+	if got := f.got(); len(got) != 1 || got[0] != "Unlink:u-admin" {
+		t.Fatalf("calls %v, want only Unlink:u-admin", got)
+	}
+	// and there is no route that names another user
+	for _, p := range []string{"/admin/zalo/u-victim", "/admin/zalo/me/u-victim", "/admin/zalo/u-victim/link"} {
+		if rec := do(t, h, "DELETE", p, "admin", ""); rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("DELETE %s: %d, want 404/405", p, rec.Code)
+		}
+	}
+	if n := len(f.got()); n != 1 {
+		t.Errorf("%d calls after probing other paths", n)
+	}
+}
+
+func TestMeSaysWhetherTheZaloIsLinkedAndTheName(t *testing.T) {
+	f := &fakeLinks{linked: true, name: "An"}
+	m := decode(t, do(t, newRouter(NewZaloHandler(f, "")), "GET", "/admin/zalo/me", "admin", ""))
+	if m["linked"] != true || m["display_name"] != "An" {
+		t.Errorf("got %v", m)
+	}
+	f = &fakeLinks{}
+	m = decode(t, do(t, newRouter(NewZaloHandler(f, "")), "GET", "/admin/zalo/me", "admin", ""))
+	if m["linked"] != false {
+		t.Errorf("got %v", m)
+	}
+}
+
+func TestCheckReportsLinkedWithTheName(t *testing.T) {
+	f := &fakeLinks{linked: true, name: "An"}
+	rec := do(t, newRouter(NewZaloHandler(f, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	m := decode(t, rec)
+	if rec.Code != 200 || m["linked"] != true || m["display_name"] != "An" {
+		t.Errorf("got %d %v", rec.Code, m)
+	}
+	if got := f.got(); got[0] != "Poll:u-admin" {
+		t.Errorf("calls %v", got)
+	}
+}
+
+func TestCheckWhenZaloIsOutOfQuotaAnswers502WithAClearMessage(t *testing.T) {
+	f := &fakeLinks{pollErr: &domain.ZaloAPIError{Err: errors.New("zalo: hết hạn mức tin hằng tháng của bot (429, quota exceeded)")}}
+	rec := do(t, newRouter(NewZaloHandler(f, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	m := decode(t, rec)
+	if rec.Code != http.StatusBadGateway || m["code"] != "ZALO_ERROR" || !strings.Contains(fmt.Sprint(m["message"]), "hạn mức") {
+		t.Errorf("got %d %v", rec.Code, m)
+	}
+}
+
+func TestCheckDatabaseErrorIsAnOrdinary500WithoutDetail(t *testing.T) {
+	f := &fakeLinks{pollErr: errors.New("pgx: password authentication failed for user elc")}
+	rec := do(t, newRouter(NewZaloHandler(f, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "pgx") {
+		t.Errorf("got %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestCheckThatTakesTooLongAnswers504InsteadOfHanging(t *testing.T) {
+	f := &fakeLinks{pollWait: true}
+	h := NewZaloHandler(f, "")
+	h.checkTimeout = 50 * time.Millisecond
+	start := time.Now()
+	rec := do(t, newRouter(h), "POST", "/admin/zalo/link/check", "admin", "")
+	if rec.Code != http.StatusGatewayTimeout || time.Since(start) > 2*time.Second {
+		t.Errorf("got %d after %v", rec.Code, time.Since(start))
+	}
+}
+
+func TestCreatingCodesAndCheckingAreRateLimitedPerUser(t *testing.T) {
+	h := newRouter(NewZaloHandler(&fakeLinks{}, ""))
+	codes := map[int]int{}
+	for i := 0; i < 8; i++ {
+		codes[do(t, h, "POST", "/admin/zalo/link", "admin", "").Code]++
+	}
+	if codes[200] != 5 || codes[429] != 3 {
+		t.Errorf("codes: %v, want 5 ok then 429", codes)
+	}
+	if rec := do(t, h, "POST", "/admin/zalo/link", "super_admin", ""); rec.Code != 200 {
+		t.Errorf("another user shares the limit: %d", rec.Code)
+	}
+	checks := map[int]int{}
+	for i := 0; i < 40; i++ {
+		checks[do(t, h, "POST", "/admin/zalo/link/check", "admin", "").Code]++
+	}
+	if checks[200] != 30 || checks[429] != 10 {
+		t.Errorf("checks: %v, want 30 ok then 429", checks)
+	}
+}
+
+func TestWithoutAZaloTokenEveryRouteAnswers503AndNothingRuns(t *testing.T) {
+	h := newRouter(NewZaloHandler(nil, "elcbot"))
+	for _, rt := range allRoutes {
+		rec := do(t, h, rt[0], rt[1], "admin", "")
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "chưa cấu hình Zalo") {
+			t.Errorf("%s %s: %d %s", rt[0], rt[1], rec.Code, rec.Body)
+		}
+	}
+	// the role check still comes first
+	if rec := do(t, h, "GET", "/admin/zalo/me", "user", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("user role without config: %d, want 403", rec.Code)
+	}
+}
+
+func TestNoResponseCarriesTheToken(t *testing.T) {
+	f := &fakeLinks{pollErr: &domain.ZaloAPIError{Err: errors.New("zalo request Post: dial tcp: refused")}}
+	rec := do(t, newRouter(NewZaloHandler(f, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	if strings.Contains(rec.Body.String(), secretToken) {
+		t.Errorf("token in %s", rec.Body)
+	}
+}

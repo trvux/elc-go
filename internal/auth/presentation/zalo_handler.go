@@ -1,0 +1,163 @@
+package presentation
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/trvux/elc-go/internal/platform/ratelimit"
+)
+
+// ZaloLinks is what the handler needs from application.ZaloLinkService.
+type ZaloLinks interface {
+	NewCode(ctx context.Context, userID string) (string, time.Time, error)
+	Poll(ctx context.Context, userID string) (bool, error)
+	Status(ctx context.Context, userID string) (bool, string, error)
+	Unlink(ctx context.Context, userID string) error
+}
+
+// checkTimeout is above what Poll allows itself (15 s for the inbox, then the database), so it
+// only ends a call that Poll's own limits did not. The server has no WriteTimeout.
+const checkTimeout = 30 * time.Second
+
+var botUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._]{1,64}$`)
+
+// ZaloHandler serves an admin's own Zalo link. The user is always the one in the token: no route
+// names another user, so an admin cannot create, check or remove someone else's link.
+type ZaloHandler struct {
+	svc          ZaloLinks // nil when ZALO_BOT_TOKEN is not set
+	botURL       string
+	checkTimeout time.Duration
+	codeLimiter  *ratelimit.Limiter
+	checkLimiter *ratelimit.Limiter
+}
+
+// NewZaloHandler builds the handler. svc is nil when Zalo is not configured: every route then
+// answers 503. botUsername (ZALO_BOT_USERNAME) may be empty; then no link to the bot is offered.
+func NewZaloHandler(svc ZaloLinks, botUsername string) *ZaloHandler {
+	h := &ZaloHandler{
+		svc:          svc,
+		checkTimeout: checkTimeout,
+		// A new code makes the old one useless and each costs a row; checks cost a call to Zalo.
+		codeLimiter:  ratelimit.New(5, 10*time.Minute),
+		checkLimiter: ratelimit.New(30, 10*time.Minute),
+	}
+	if botUsernamePattern.MatchString(botUsername) {
+		h.botURL = "https://zalo.me/" + botUsername
+	}
+	return h
+}
+
+// RegisterZaloRoutes mounts the admin routes. Who may use them is domain.CanReceiveAlerts, the
+// same rule that picks who is sent alerts.
+func RegisterZaloRoutes(r chi.Router, h *ZaloHandler, verifier httpserver.TokenVerifier) {
+	r.Route("/admin/zalo", func(r chi.Router) {
+		r.Use(httpserver.RequireAuth(verifier))
+		r.Use(httpserver.RequirePermission(domain.CanReceiveAlerts))
+		r.Use(h.requireConfigured)
+		r.Post("/link", h.CreateCode)
+		r.Post("/link/check", h.Check)
+		r.Get("/me", h.Me)
+		r.Delete("/me", h.Unlink)
+	})
+}
+
+func (h *ZaloHandler) requireConfigured(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.svc == nil {
+			httpserver.WriteError(w, &apperr.AppError{Code: "ZALO_NOT_CONFIGURED", Message: "chưa cấu hình Zalo", Status: http.StatusServiceUnavailable})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *ZaloHandler) CreateCode(w http.ResponseWriter, r *http.Request) {
+	uid, _ := httpserver.UserIDFromContext(r.Context())
+	if !h.codeLimiter.Allow(uid) {
+		httpserver.WriteError(w, apperr.NewTooManyRequestsError("tạo mã quá nhiều lần, thử lại sau ít phút"))
+		return
+	}
+	code, expires, err := h.svc.NewCode(r.Context(), uid)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	// The code is a secret for ten minutes.
+	w.Header().Set("Cache-Control", "no-store")
+	httpserver.WriteJSON(w, http.StatusOK, zaloLinkResponse{Code: code, ExpiresAt: expires.UTC().Format(time.RFC3339), BotURL: h.botURL})
+}
+
+// Check reads the bot's inbox once and says whether this admin is linked now.
+func (h *ZaloHandler) Check(w http.ResponseWriter, r *http.Request) {
+	uid, _ := httpserver.UserIDFromContext(r.Context())
+	if !h.checkLimiter.Allow(uid) {
+		httpserver.WriteError(w, apperr.NewTooManyRequestsError("kiểm tra quá nhiều lần, thử lại sau ít phút"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), h.checkTimeout)
+	defer cancel()
+	linked, err := h.svc.Poll(ctx, uid)
+	if err != nil {
+		httpserver.WriteError(w, zaloFailure(err))
+		return
+	}
+	resp := zaloMeResponse{Linked: linked}
+	if linked {
+		if _, name, err := h.svc.Status(r.Context(), uid); err == nil {
+			resp.DisplayName = name
+		}
+	}
+	httpserver.WriteJSON(w, http.StatusOK, resp)
+}
+
+func (h *ZaloHandler) Me(w http.ResponseWriter, r *http.Request) {
+	uid, _ := httpserver.UserIDFromContext(r.Context())
+	linked, name, err := h.svc.Status(r.Context(), uid)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, zaloMeResponse{Linked: linked, DisplayName: name})
+}
+
+func (h *ZaloHandler) Unlink(w http.ResponseWriter, r *http.Request) {
+	uid, _ := httpserver.UserIDFromContext(r.Context())
+	if err := h.svc.Unlink(r.Context(), uid); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// zaloFailure turns what Poll returned into something the admin can act on. Only a Zalo failure
+// shows its text (it never holds the token); anything else stays an ordinary 500.
+func zaloFailure(err error) error {
+	var zerr *domain.ZaloAPIError
+	switch {
+	case errors.As(err, &zerr):
+		return &apperr.AppError{Code: "ZALO_ERROR", Message: zerr.Error(), Status: http.StatusBadGateway, Err: err}
+	case errors.Is(err, context.DeadlineExceeded):
+		return &apperr.AppError{Code: "ZALO_TIMEOUT", Message: "Zalo trả lời quá chậm, thử lại sau", Status: http.StatusGatewayTimeout, Err: err}
+	default:
+		return err
+	}
+}
+
+type zaloLinkResponse struct {
+	Code      string `json:"code"`
+	ExpiresAt string `json:"expires_at"`
+	BotURL    string `json:"bot_url,omitempty"`
+}
+
+type zaloMeResponse struct {
+	Linked      bool   `json:"linked"`
+	DisplayName string `json:"display_name,omitempty"`
+}

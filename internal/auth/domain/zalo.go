@@ -56,3 +56,11 @@ type ZaloLinkRepository interface {
 	// Unlink removes the user's link and any code still waiting.
 	Unlink(ctx context.Context, userID string) error
 }
+
+// ZaloAPIError is a failure on the Zalo side (quota, bad token, network). It is its own type so
+// the HTTP layer can tell the admin "Zalo is the problem" and show its message, which never
+// holds the bot token, without ever showing database errors the same way.
+type ZaloAPIError struct{ Err error }
+
+func (e *ZaloAPIError) Error() string { return e.Err.Error() }
+func (e *ZaloAPIError) Unwrap() error { return e.Err }

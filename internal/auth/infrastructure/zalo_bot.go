@@ -25,7 +25,7 @@ func (b *ZaloBot) GetUpdates(ctx context.Context, timeoutSec int) ([]domain.Zalo
 		return nil, domain.ErrZaloNoUpdates
 	}
 	if err != nil {
-		return nil, err
+		return nil, &domain.ZaloAPIError{Err: err}
 	}
 	out := make([]domain.ZaloUpdate, 0, len(ups))
 	for _, u := range ups {
@@ -35,5 +35,8 @@ func (b *ZaloBot) GetUpdates(ctx context.Context, timeoutSec int) ([]domain.Zalo
 }
 
 func (b *ZaloBot) SendMessage(ctx context.Context, chatID, text string) error {
-	return b.c.SendMessage(ctx, chatID, text)
+	if err := b.c.SendMessage(ctx, chatID, text); err != nil {
+		return &domain.ZaloAPIError{Err: err}
+	}
+	return nil
 }
