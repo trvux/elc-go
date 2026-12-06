@@ -30,10 +30,12 @@ type healthWatch struct {
 	report HealthReporter
 	mu     sync.Mutex
 	keys   map[string]*healthKey
+	closed bool // Go is shutting down: nothing more is reported, not even a recovery
 }
 
 type healthKey struct {
 	bad      bool
+	gen      int  // bumped on every change, so a timer that already fired for an older state does nothing
 	reported bool // a down report went out and no recovery has followed
 	timer    *time.Timer
 }
@@ -43,6 +45,9 @@ type healthKey struct {
 func (h *healthWatch) set(key string, bad bool, still func() bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return
+	}
 	k := h.keys[key]
 	if k == nil {
 		k = &healthKey{}
@@ -52,6 +57,8 @@ func (h *healthWatch) set(key string, bad bool, still func() bool) {
 		return
 	}
 	k.bad = bad
+	k.gen++
+	gen := k.gen
 	if k.timer != nil {
 		k.timer.Stop()
 	}
@@ -61,7 +68,7 @@ func (h *healthWatch) set(key string, bad bool, still func() bool) {
 				return
 			}
 			h.mu.Lock()
-			if !k.bad {
+			if h.closed || k.gen != gen || !k.bad {
 				h.mu.Unlock()
 				return
 			}
@@ -77,7 +84,7 @@ func (h *healthWatch) set(key string, bad bool, still func() bool) {
 	h.report(key, false, "")
 	k.timer = time.AfterFunc(h.grace, func() {
 		h.mu.Lock()
-		if k.bad {
+		if h.closed || k.gen != gen || k.bad {
 			h.mu.Unlock()
 			return
 		}
@@ -163,4 +170,16 @@ func HealthText(key string, down bool, sinceStart time.Duration) string {
 		text += "\n(Go vừa khởi động lại, có thể đã báo sự cố này trước đó.)"
 	}
 	return text
+}
+
+// stop ends all watching: timers die and no report, recovery included, goes out afterwards.
+func (h *healthWatch) stop() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.closed = true
+	for _, k := range h.keys {
+		if k.timer != nil {
+			k.timer.Stop()
+		}
+	}
 }

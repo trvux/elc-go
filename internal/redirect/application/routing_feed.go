@@ -192,5 +192,7 @@ func (f *RoutingFeed) Close() {
 		delete(f.subs, ch)
 		close(ch)
 	}
-	f.evalLocked() // shutting down is not an incident: cancel the waiting timers
+	if f.health != nil { // shutting down is not an incident, and not a recovery either
+		f.health.stop()
+	}
 }
