@@ -23,8 +23,9 @@ const (
 	zaloCodeLen      = 8                                  // 8 x 5 bits = 40 bits
 	zaloCodeTTL      = 10 * time.Minute
 
-	zaloPollBudget  = 15 * time.Second // total time one Poll may take, lock wait included
-	zaloPollWait    = 3                // seconds each getUpdates waits
+	zaloPollBudget  = 15 * time.Second                 // total time one Poll may take, lock wait included
+	zaloPollWait    = 3                                // seconds each getUpdates waits
+	zaloMinLeft     = (zaloPollWait + 1) * time.Second // less than this left after waiting for the lock: not worth a getUpdates
 	zaloPollMaxMsgs = 20
 
 	zaloMaxWrong  = 5
@@ -52,6 +53,7 @@ type ZaloLinkService struct {
 	now  func() time.Time
 
 	budget       time.Duration // whole Poll, lock wait included
+	minRemaining time.Duration // after waiting for the lock, a getUpdates needs at least this much budget left
 	handleBudget time.Duration // per message: the database work
 	replyBudget  time.Duration // per notice sent
 	statusBudget time.Duration // the last read of the link
@@ -75,7 +77,7 @@ func NewZaloLinkService(bot domain.ZaloBot, repo domain.ZaloLinkRepository, log 
 	}
 	return &ZaloLinkService{
 		bot: bot, repo: repo, log: log, now: time.Now,
-		budget: zaloPollBudget, handleBudget: zaloHandleBudget, replyBudget: zaloReplyBudget, statusBudget: zaloStatusBudget,
+		budget: zaloPollBudget, minRemaining: zaloMinLeft, handleBudget: zaloHandleBudget, replyBudget: zaloReplyBudget, statusBudget: zaloStatusBudget,
 		lock:  make(chan struct{}, 1),
 		wrong: map[string]*zaloWrong{},
 	}
@@ -113,17 +115,33 @@ func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error)
 	pollCtx, cancel := context.WithTimeout(ctx, s.budget)
 	defer cancel()
 
+	// Another poll holding the lock may use most of the budget. If we then have less left than a
+	// long-poll needs, a getUpdates cut short by the deadline would look like Zalo not answering,
+	// so the database (which the other poll fed) is the answer.
+	acquired, waited := false, false
 	select {
 	case s.lock <- struct{}{}:
-		defer func() { <-s.lock }()
-		if err := s.drain(ctx, pollCtx); err != nil {
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
-			return false, err
+		acquired = true
+	default:
+		waited = true
+		select {
+		case s.lock <- struct{}{}:
+			acquired = true
+		case <-pollCtx.Done():
+			// Another poll is reading the inbox and may be reading our message too; the database says.
 		}
-	case <-pollCtx.Done():
-		// Another poll is reading the inbox and may be reading our message too; the database says.
+	}
+	if acquired {
+		defer func() { <-s.lock }()
+		dl, _ := pollCtx.Deadline()
+		if !waited || time.Until(dl) >= s.minRemaining {
+			if err := s.drain(ctx, pollCtx); err != nil {
+				if ctx.Err() != nil {
+					return false, ctx.Err()
+				}
+				return false, err
+			}
+		}
 	}
 	sctx, scancel := context.WithTimeout(ctx, s.statusBudget)
 	defer scancel()

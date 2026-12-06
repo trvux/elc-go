@@ -313,3 +313,25 @@ func TestBotUsernameIsTrimmedAndDotsAloneAreNotNames(t *testing.T) {
 		}
 	}
 }
+
+// A slow database is not Zalo's fault and must not be reported as such.
+func TestASlowDatabaseIsAnOrdinary500NotAZaloTimeout(t *testing.T) {
+	f := &fakeLinks{pollErr: fmt.Errorf("zalo link repository: %w", context.DeadlineExceeded)}
+	rec := do(t, newRouter(NewZaloHandler(f, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "Zalo") {
+		t.Errorf("got %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestRefusalsAreNotCachedEither(t *testing.T) {
+	h := newRouter(NewZaloHandler(nil, ""))
+	for _, tc := range []struct {
+		tok  string
+		want int
+	}{{"", 401}, {"user", 403}, {"admin", 503}} {
+		rec := do(t, h, "GET", "/admin/zalo/me", tc.tok, "")
+		if rec.Code != tc.want || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("token %q: %d, Cache-Control %q", tc.tok, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+	}
+}

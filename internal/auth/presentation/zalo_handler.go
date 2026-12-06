@@ -60,10 +60,10 @@ func NewZaloHandler(svc ZaloLinks, botUsername string) *ZaloHandler {
 // same rule that picks who is sent alerts.
 func RegisterZaloRoutes(r chi.Router, h *ZaloHandler, verifier httpserver.TokenVerifier) {
 	r.Route("/admin/zalo", func(r chi.Router) {
+		r.Use(noStore) // first, so refusals are not cached either
 		r.Use(httpserver.RequireAuth(verifier))
 		r.Use(httpserver.RequirePermission(domain.CanReceiveAlerts))
 		r.Use(h.requireConfigured)
-		r.Use(noStore)
 		r.Post("/link", h.CreateCode)
 		r.Post("/link/check", h.Check)
 		r.Get("/me", h.Me)
@@ -117,6 +117,11 @@ func (h *ZaloHandler) Check(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
 			return // the admin closed the page: nobody is waiting for an answer, and it is no fault
 		}
+		if ctx.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
+			// This handler's own limit ran out; Poll's limits should have ended it sooner.
+			httpserver.WriteError(w, &apperr.AppError{Code: "ZALO_TIMEOUT", Message: "kiểm tra mất quá lâu, thử lại sau", Status: http.StatusGatewayTimeout, Err: err})
+			return
+		}
 		httpserver.WriteError(w, zaloFailure(err))
 		return
 	}
@@ -153,7 +158,7 @@ func (h *ZaloHandler) Unlink(w http.ResponseWriter, r *http.Request) {
 func zaloFailure(err error) error {
 	var zerr *domain.ZaloAPIError
 	switch {
-	case errors.Is(err, domain.ErrZaloTimeout), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, domain.ErrZaloTimeout):
 		return &apperr.AppError{Code: "ZALO_TIMEOUT", Message: "Zalo trả lời quá chậm, thử lại sau", Status: http.StatusGatewayTimeout, Err: err}
 	case errors.As(err, &zerr):
 		return &apperr.AppError{Code: "ZALO_ERROR", Message: zerr.Error(), Status: http.StatusBadGateway, Err: err}

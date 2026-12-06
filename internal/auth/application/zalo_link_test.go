@@ -673,3 +673,22 @@ func TestPollCancelledByTheCallerIsTheCallersError(t *testing.T) {
 		t.Fatalf("got %v, want context.Canceled", err)
 	}
 }
+
+// Taking the lock late, with less time left than one long-poll needs, must not look like a Zalo failure.
+func TestPollThatWaitedForTheLockAndHasNoTimeLeftReadsTheDatabaseInstead(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.svc.budget = 300 * time.Millisecond
+	rig.svc.minRemaining = 200 * time.Millisecond
+	rig.bot.block = make(chan struct{})
+	done := make(chan struct{})
+	go func() { _, _ = rig.svc.Poll(context.Background(), "u1"); close(done) }()
+	time.Sleep(30 * time.Millisecond)
+	linked, err := rig.svc.Poll(context.Background(), "u2")
+	if err != nil || linked {
+		t.Fatalf("got %v, %v, want a plain not-linked", linked, err)
+	}
+	<-done
+	if rig.bot.polls != 1 {
+		t.Errorf("the late poll still called getUpdates (%d calls)", rig.bot.polls)
+	}
+}
