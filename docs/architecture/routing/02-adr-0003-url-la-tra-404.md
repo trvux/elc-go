@@ -40,7 +40,7 @@ Giữ 410 theo danh sách sống và giữ ngưỡng: ít đổi hành vi, nhưn
 
 ## Kèm theo
 - Bản lưu bảng nằm ngoài thư mục deploy (`rsync --delete` xoá), ví dụ `/var/lib/elc-routing/`.
-- `/agent-md`: ADR 0002 đã thấy với `HOSTNAME=127.0.0.1`, rewrite tự gọi lại chính mình và Proxy chạy lần hai, nên chặn `/agent-md/*` sẽ chặn cả lượt gọi lại. Trước 1.2: dựng đích rewrite bằng `URL` thường với host:port tiến trình đang nghe (không dùng `nextUrl.clone()`), thử trên bản standalone; không được thì đổi `HOSTNAME=localhost` thành việc riêng. Sau đó `/agent-md/*` gọi thẳng từ ngoài trả 404.
+- `/agent-md`: xem "Sửa đổi: router đầy đủ".
 - `elc-temp` chạy test TypeScript trong CI trước bước 0.2 (trvux/elc-temp#75).
 
 ## Sửa đổi: đường dẫn trùng (chủ dự án duyệt 2026-12-06)
@@ -65,3 +65,14 @@ Go không gửi redirect vòng, chuỗi quá 10 bước, hoặc redirect có đ�
 Go so đường dẫn theo chuỗi sau khi bỏ `/` cuối. Đích viết cách khác (NFC/NFD, `%XX`, có `?` hay `#`) bị coi là trang `urls` không biết nên vẫn được gửi. Vì vậy Next chỉ 308 khi đích, tra theo khoá tra, là trang live, trang tĩnh hoặc URL ngoài (AC của trvux/elc-temp#73).
 
 Bản gửi chưa mang lý do bỏ. Trang kiểm URL (bước 1.4) muốn giải thích thì phải bổ sung.
+
+## Sửa đổi: router đầy đủ (chủ dự án giao Opus quyết 2026-12-06, trvux/elc-temp#73)
+| Chuyện | Chốt |
+|---|---|
+| Chế độ | `ROUTING=off` không làm gì; `enforce` trả 308, 410, 404 dò quét; giá trị khác chỉ ghi log. `enforce` bật ở bước 1.5 |
+| `/agent-md/*` gọi từ ngoài | Chỉ trả 404 ở `enforce`: nginx còn rewrite URL chết sang `/agent-md/gone`. Bước 1.5 bỏ rewrite đó trước hoặc cùng lúc bật |
+| Nhận ra rewrite Markdown nội bộ | Giữ rewrite đang chạy. Next tự gọi lại chính mình với `Host: localhost:PORT`; request từ nginx mang host thật, Host lạ bị `default_server` chặn. Proxy vẫn chạy hai lần cho một request Markdown |
+| Chỗ lưu bảng | `~/.elc-routing/table.json` của user deploy |
+| Danh sách trang tĩnh để so với `main` | Deploy lưu thành artifact, CI của PR tải về so |
+
+Đã thử trên bản standalone với `HOSTNAME=127.0.0.1` (Next 16.4.6): đích rewrite dựng bằng `URL` thường với `127.0.0.1` (cách đề xuất trước đây) trả 500 `EPROTO` khi có `X-Forwarded-Proto: https`. Bật `skipProxyUrlNormalize` thì redirect của phần đăng nhập ra `https://localhost:PORT/...` (thử trên app nhỏ cùng mẫu code).
