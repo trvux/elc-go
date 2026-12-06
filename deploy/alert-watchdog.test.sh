@@ -131,7 +131,7 @@ ENV_FILE="$work/env" run 4
 check "an .env with shell characters is read as text and still alerts" "$(is "$(zalo)" 1)"
 
 # Docker back: the next loss is news again, even if no container event came in between.
-FAKE_INSPECT="running healthy" FAKE_HOLD=2 run 3
+FAKE_INSPECT="running healthy" run 3
 rm -f "$work/pid"
 FAKE_DEAD=1 run 3
 check "after Docker answered again, a new loss is reported again" "$(is "$(zalo)" 1)"
