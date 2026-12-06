@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for alert-watchdog.sh with a fake `docker` (replays events) and a fake `curl` (records calls).
-# No network, no Docker needed. Takes about 30 seconds. Run: bash deploy/alert-watchdog.test.sh
+# No network, no Docker needed. Takes about a minute. Run: bash deploy/alert-watchdog.test.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -16,7 +16,7 @@ cat >"$work/docker" <<'EOF'
 _events() { exec "$0" _events; }
 case $1 in
   inspect) if [ "${FAKE_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; echo "${FAKE_INSPECT:-running healthy}" ;;
-  events) if [ "${FAKE_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; _events ;;
+  events) if [ "${FAKE_DEAD:-}" = 1 ] || [ "${FAKE_EVENTS_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; _events ;;
   _events)
     while IFS= read -r line; do
       case $line in sleep\ *) sleep "${line#sleep }" ;; *) echo "$line" ;; esac
@@ -35,7 +35,7 @@ chmod +x "$work/docker" "$work/curl"
 # run SECONDS: runs the watchdog for that long, then stops it. Sets $out (its stderr) and $code.
 run() {
   : >"$work/curl.log"
-  FAKE_PIDFILE="$work/pid" LOST_BACKOFF=0 LOST_FILE="$work/lost" FAKE_EVENTS="$work/events" FAKE_CURL_LOG="$work/curl.log" DOCKER="$work/docker" CURL="$work/curl" \
+  FAKE_PIDFILE="$work/pid" READ_TICK=1 ALIVE_AFTER=1 LOST_BACKOFF=0 LOST_FILE="$work/lost" FAKE_EVENTS="$work/events" FAKE_CURL_LOG="$work/curl.log" DOCKER="$work/docker" CURL="$work/curl" \
     GRACE=2 ENV_FILE=/nonexistent STATE_FILE="$work/state" \
     ZALO_BOT_TOKEN=$TOKEN ALERT_ZALO_CHAT_IDS="chat-a" ADMIN_EMAILS="boss@x.vn:super_admin,staff@x.vn:user" \
     SMTP_HOST=smtp.test SMTP_PORT=587 SMTP_USERNAME=u SMTP_PASSWORD=$PASSWORD SMTP_FROM=no-reply@x.vn \
@@ -130,19 +130,27 @@ events "health_status: unhealthy"
 ENV_FILE="$work/env" run 4
 check "an .env with shell characters is read as text and still alerts" "$(is "$(zalo)" 1)"
 
-# Docker back: the next loss is news again, even if no container event came in between.
-FAKE_INSPECT="running healthy" run 3
-rm -f "$work/pid"
+# Docker back: once its event stream has stayed open, the next loss is news again.
+: >"$work/lost"
+FAKE_INSPECT="running healthy" run 4
+check "an event stream that stayed open clears the lost flag" "$(is "$([ -e "$work/lost" ] && echo present || echo gone)" gone)"
 FAKE_DEAD=1 run 3
 check "after Docker answered again, a new loss is reported again" "$(is "$(zalo)" 1)"
+
+# inspect answers but docker events keeps failing (half-alive daemon): still one tell, not one per restart.
+rm -f "$work/state" "$work/lost"
+events "sleep 0"
+FAKE_EVENTS_DEAD=1 run 3
+first=$(zalo)
+FAKE_EVENTS_DEAD=1 run 3
+check "inspect ok but events dead: told once, then quiet" "$(is "$first $(zalo)" "1 0")"
 
 # A .env with Windows line endings must not leave \r in the values.
 rm -f "$work/state" "$work/lost"
 printf 'ZALO_BOT_TOKEN=%s\r\nALERT_ZALO_CHAT_IDS=chat-a\r\n' "$TOKEN" >"$work/env"
 events "health_status: unhealthy"
 ENV_FILE="$work/env" run 4
-grep -q "$TOKEN" "$work/curl.log" 
-check "a CRLF .env gives clean values (token reaches curl without a CR)" "$(is "$(grep -c "$(printf '%s\r' "$TOKEN")" "$work/curl.log")" 0)"
+check "a CRLF .env gives clean values (one Zalo call, token without a CR)" "$(is "$(zalo) $(grep -c "$(printf '%s\r' "$TOKEN")" "$work/curl.log")" "1 0")"
 
 echo
 echo "$pass passed, $fail failed"

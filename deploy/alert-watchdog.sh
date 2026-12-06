@@ -16,6 +16,8 @@ STATE_FILE=${STATE_FILE:-/var/lib/elc-alert-watchdog/state}
 ZALO_API=${ZALO_API:-https://bot-api.zaloplatforms.com}
 LOST_BACKOFF=${LOST_BACKOFF:-60} # seconds to wait before exiting when the event stream ends
 LOST_FILE=${LOST_FILE:-$STATE_FILE.lost}
+READ_TICK=${READ_TICK:-15}     # seconds between looks at a quiet stream
+ALIVE_AFTER=${ALIVE_AFTER:-10} # a stream that stayed open this long proves docker events works again
 
 # Read only the keys we need from .env, as plain text: the file is never run as shell, so a
 # password with $ ( ; or a backtick cannot break or hijack this script.
@@ -142,7 +144,7 @@ become_good() {
 }
 
 now=$("$DOCKER" inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$CONTAINER" 2>/dev/null)
-[ -n "$now" ] && rm -f "$LOST_FILE" # Docker answers again, so the next loss is news
+started=$SECONDS
 case $now in
   "running healthy") become_good ;;
   *) become_bad ;;
@@ -154,9 +156,14 @@ while true; do
     [ "$wait" -lt 1 ] && wait=1
     read -r -t "$wait" line <&3
   else
-    read -r line <&3
+    read -r -t "$READ_TICK" line <&3
   fi
   rc=$?
+  # The stream stayed open long enough: events work again, so the next loss is news. (Not at
+  # startup: `docker inspect` can answer while `docker events` still fails.)
+  if [ "$rc" -eq 0 ] || [ "$rc" -gt 128 ]; then
+    [ $((SECONDS - started)) -ge "$ALIVE_AFTER" ] && rm -f "$LOST_FILE"
+  fi
   if [ "$rc" -gt 128 ]; then # timed out: still not healthy after GRACE
     if [ "$bad" = 1 ] && [ "$alerted" = 0 ] && [ "$SECONDS" -ge "$deadline" ]; then
       alerted=1
