@@ -50,7 +50,7 @@ db_chat_ids() {
   local sql="SELECT r.chat_id FROM zalo_recipients r JOIN users u ON u.id = r.user_id WHERE u.status = 'active' AND u.role IN ('admin','super_admin')"
   local tmp pid killer rc
   tmp=$(mktemp)
-  "$DOCKER" exec "$PG_CONTAINER" sh -c 'psql -tA -U "${POSTGRES_USER:-elc}" -d "${POSTGRES_DB:-elc}" -c "$1"' sh "$sql" >"$tmp" 2>/dev/null &
+  "$DOCKER" exec "$PG_CONTAINER" sh -c 'PGCONNECT_TIMEOUT=3 PGOPTIONS="-c statement_timeout=4000" psql -tA -U "${POSTGRES_USER:-elc}" -d "${POSTGRES_DB:-elc}" -c "$1"' sh "$sql" >"$tmp" 2>/dev/null &
   pid=$!
   { sleep "$PG_WAIT"; kill "$pid" 2>/dev/null; } >/dev/null 2>&1 &
   killer=$!

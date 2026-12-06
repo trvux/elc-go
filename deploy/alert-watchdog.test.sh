@@ -16,6 +16,7 @@ cat >"$work/docker" <<'EOF'
 _events() { exec "$0" _events; }
 case $1 in
   exec) # fake psql: FAKE_PG_FAIL=1 fails; else prints FAKE_PG_IDS (one per line)
+    [ "${FAKE_PG_HANG:-}" = 1 ] && exec sleep 31
     [ "${FAKE_PG_FAIL:-}" = 1 ] && { echo "psql: error with $ZALO_BOT_TOKEN" >&2; exit 1; }
     printf '%b' "${FAKE_PG_IDS:-}" ;;
   inspect) if [ "${FAKE_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; echo "${FAKE_INSPECT:-running healthy}" ;;
@@ -184,6 +185,20 @@ FAKE_PG_FAIL=1 run 4
 leak=ok
 grep -q "$TOKEN" "$work/err" && leak=printed
 check "token never printed (psql error path)" "$(is "$leak" ok)"
+
+# A database that hangs: the wait ends after PG_WAIT, env ids still get the message, and the run is short.
+rm -f "$work/state"
+events "health_status: unhealthy"
+t0=$SECONDS
+FAKE_PG_HANG=1 PG_WAIT=1 run 5
+check "a hanging database falls back to env ids after PG_WAIT" "$(is "$(sent_ids)" "chat-a ")"
+check "the hanging-database run logs one short line" "$(is "$(echo "$out" | grep -c 'recipients')" 1)"
+stray=1
+for _ in 1 2 3 4 5 6 7 8; do
+  pgrep -f "sleep 31" >/dev/null || { stray=0; break; }
+  sleep 0.25
+done
+check "no stray sleep is left by the hang test" "$(is "$stray" 0)"
 
 echo
 echo "$pass passed, $fail failed"
