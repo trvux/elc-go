@@ -33,8 +33,11 @@ const (
 	zaloMuteSweep = 1000
 
 	// Messages already read are gone from Zalo, so they are processed even if the poll's own
-	// deadline has passed; this is how long that may take.
+	// deadline has passed. Each message gets its own budget for the database, and each
+	// confirmation its own for Zalo, so one slow call cannot starve the messages after it.
 	zaloHandleBudget = 5 * time.Second
+	zaloReplyBudget  = 5 * time.Second
+	zaloStatusBudget = 3 * time.Second // the final read of the link, after the inbox
 )
 
 // A code is 4 + 4 characters, maybe split by a space or dash, maybe after "ELC".
@@ -48,7 +51,10 @@ type ZaloLinkService struct {
 	log  *zap.Logger
 	now  func() time.Time
 
-	budget time.Duration
+	budget       time.Duration // whole Poll, lock wait included
+	handleBudget time.Duration // per message: the database work
+	replyBudget  time.Duration // per notice sent
+	statusBudget time.Duration // the last read of the link
 	// lock keeps two polls from reading the bot's inbox at once (a message read by one is gone
 	// for the other). A channel, not a sync.Mutex, so waiting for it can give up with the budget.
 	lock chan struct{}
@@ -69,9 +75,9 @@ func NewZaloLinkService(bot domain.ZaloBot, repo domain.ZaloLinkRepository, log 
 	}
 	return &ZaloLinkService{
 		bot: bot, repo: repo, log: log, now: time.Now,
-		budget: zaloPollBudget,
-		lock:   make(chan struct{}, 1),
-		wrong:  map[string]*zaloWrong{},
+		budget: zaloPollBudget, handleBudget: zaloHandleBudget, replyBudget: zaloReplyBudget, statusBudget: zaloStatusBudget,
+		lock:  make(chan struct{}, 1),
+		wrong: map[string]*zaloWrong{},
 	}
 }
 
@@ -113,7 +119,9 @@ func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error)
 	case <-pollCtx.Done():
 		// Another poll is reading the inbox and may be reading our message too; the database says.
 	}
-	linked, _, err := s.repo.GetLink(ctx, userID)
+	sctx, scancel := context.WithTimeout(ctx, s.statusBudget)
+	defer scancel()
+	linked, _, err := s.repo.GetLink(sctx, userID)
 	return linked, err
 }
 
@@ -134,14 +142,14 @@ func (s *ZaloLinkService) drain(ctx, pollCtx context.Context) error {
 			return nil // "ok" with nothing in it: same as no more updates, and it must not spin
 		}
 		seen += len(ups)
-		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), zaloHandleBudget)
 		var first error
 		for _, u := range ups {
+			hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.handleBudget)
 			if err := s.handle(hctx, u); err != nil && first == nil {
 				first = err
 			}
+			cancel()
 		}
-		cancel()
 		if first != nil {
 			return first
 		}
@@ -190,7 +198,9 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 
 // reply sends a notice. A failed one does not undo the link, and must not fail the poll.
 func (s *ZaloLinkService) reply(ctx context.Context, chatID, text string) {
-	if err := s.bot.SendMessage(ctx, chatID, text); err != nil {
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.replyBudget)
+	defer cancel()
+	if err := s.bot.SendMessage(rctx, chatID, text); err != nil {
 		s.log.Warn("zalo link: could not send a notice", zap.String("chat", zalobot.Mask(chatID)), zap.Error(err))
 	}
 }

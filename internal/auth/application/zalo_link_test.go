@@ -25,6 +25,7 @@ type fakeZaloBot struct {
 	batch   bool          // hand out the whole queue in one call
 	delay   time.Duration // answer this late, ignoring the context (a reply already on the wire)
 	empty   bool          // answer "ok, no events" instead of 408
+	slowTo  string        // SendMessage to this chat blocks until its context ends
 }
 
 type reply struct{ ChatID, Text string }
@@ -69,6 +70,10 @@ func (b *fakeZaloBot) SendMessage(ctx context.Context, chatID, text string) erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if chatID == b.slowTo {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.replies = append(b.replies, reply{chatID, text})
@@ -95,6 +100,7 @@ type fakeZaloRepo struct {
 	names       map[string]string    // user -> display name from Zalo
 	accounts    map[string]string    // user -> account name
 	linkErr     error
+	hangGetLink bool // GetLink blocks until its context ends
 	linkErrOnce bool // linkErr applies to the first Link call only
 	linkCalls   int
 }
@@ -157,7 +163,11 @@ func (r *fakeZaloRepo) Link(ctx context.Context, hash, chat, name string, now ti
 	return domain.ZaloLinkResult{Outcome: domain.ZaloLinkedNow, AccountName: acct, ReplacedChatID: old}, nil
 }
 
-func (r *fakeZaloRepo) GetLink(_ context.Context, userID string) (bool, string, error) {
+func (r *fakeZaloRepo) GetLink(ctx context.Context, userID string) (bool, string, error) {
+	if r.hangGetLink {
+		<-ctx.Done()
+		return false, "", ctx.Err()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_, ok := r.chats[userID]
@@ -600,5 +610,31 @@ func TestMovingToAnotherChatTellsTheOldOne(t *testing.T) {
 	got := rig.bot.said()
 	if len(got) != 2 || got[1].ChatID != "chat-old" || !strings.Contains(got[1].Text, "Admin Một") {
 		t.Fatalf("replies %+v, want the confirmation and a notice to chat-old", got)
+	}
+}
+
+func TestASlowReplyDoesNotUseUpTheNextMessagesTime(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.svc.handleBudget, rig.svc.replyBudget = 100*time.Millisecond, 100*time.Millisecond
+	rig.bot.batch = true
+	rig.bot.slowTo = "chat-1" // its confirmation hangs until the reply budget ends
+	rig.say("chat-1", rig.code(t, "u1"))
+	rig.say("chat-2", rig.code(t, "u2"))
+	rig.poll(t, "u1")
+	if rig.repo.chats["u1"] != "chat-1" || rig.repo.chats["u2"] != "chat-2" {
+		t.Errorf("links %v, want both: a slow reply must not starve the next message", rig.repo.chats)
+	}
+}
+
+func TestThePollsFinalReadHasItsOwnDeadline(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.svc.statusBudget = 50 * time.Millisecond
+	rig.repo.hangGetLink = true
+	start := time.Now()
+	if _, err := rig.svc.Poll(context.Background(), "u1"); err == nil {
+		t.Fatal("want an error when the database does not answer")
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("poll took %v", d)
 	}
 }
