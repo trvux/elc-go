@@ -16,8 +16,10 @@ import (
 
 // smtpSendTimeout bounds how long a single SMTP send may take. net/smtp
 // has no built-in deadline, so a hung/slow provider would otherwise block
-// the request (and its goroutine/DB connection) until the OS TCP timeout.
-const smtpSendTimeout = 10 * time.Second
+// the request (and its goroutine/DB connection) until the OS TCP timeout. It is only the ceiling:
+// a shorter ctx deadline still wins. 30s is above the 25s platform/alert gives each recipient
+// (elc-go#74); at 10s the sender cut those mails off whatever the caller allowed.
+const smtpSendTimeout = 30 * time.Second
 
 // SMTPEmailSender sends real emails over SMTP — works with any provider that
 // speaks SMTP (Gmail app password, Amazon SES, Resend, SendGrid, ...), so

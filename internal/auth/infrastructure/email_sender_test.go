@@ -60,11 +60,11 @@ func TestSMTPEmailSender_send_RespectsContextCancellation(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error from a server that never responds")
 	}
-	// smtpSendTimeout is 10s — if cancellation weren't observed, this would
+	// smtpSendTimeout is 30s — if cancellation weren't observed, this would
 	// take that long (or the ctx.Deadline() computed at call start, which
 	// there isn't one of here since ctx has no deadline, only Done()).
 	// Generous upper bound to stay non-flaky under CI load while still
-	// clearly proving cancellation was honored, not the 10s constant.
+	// clearly proving cancellation was honored, not the 30s constant.
 	if elapsed > 3*time.Second {
 		t.Errorf("send() took %v to return after ctx was canceled at ~150ms — cancellation was not observed promptly", elapsed)
 	}

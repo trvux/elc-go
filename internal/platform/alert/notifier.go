@@ -21,6 +21,12 @@ type Channel interface {
 	Send(ctx context.Context, text string) error
 }
 
+// Budgeted is a channel that knows how long its whole send may take (each recipient has its own
+// limit), so the Notifier uses that instead of the general sendTimeout.
+type Budgeted interface {
+	Budget() time.Duration
+}
+
 // Notifier sends an alert to every channel when a Tracker says it is news.
 type Notifier struct {
 	channels []Channel
@@ -80,7 +86,11 @@ func (n *Notifier) send(ctx context.Context, channel Channel, key, text string) 
 			n.log.Error("alert channel panicked", zap.String("channel", name), zap.String("incident", key), zap.Any("panic", r))
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	limit := n.timeout
+	if b, ok := channel.(Budgeted); ok {
+		limit = b.Budget()
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	if err := channel.Send(ctx, text); err != nil {
 		// A failed alert is itself worth knowing, but there is nobody else to tell.
