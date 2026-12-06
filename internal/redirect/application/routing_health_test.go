@@ -220,3 +220,12 @@ func TestShuttingDownIsNotAnIncident(t *testing.T) {
 	w.feed.Close()
 	w.quiet(t, KeyNextMissing)
 }
+
+func TestShuttingDownAfterAnAlertDoesNotSendARecovery(t *testing.T) {
+	w := watch(t)
+	if r := w.next(t, KeyNextMissing); !r.down {
+		t.Fatalf("got %+v, want down", r)
+	}
+	w.feed.Close()
+	w.quiet(t, KeyNextMissing)
+}
