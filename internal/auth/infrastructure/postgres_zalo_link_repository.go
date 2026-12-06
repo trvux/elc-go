@@ -1,0 +1,141 @@
+package infrastructure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/trvux/elc-go/internal/auth/domain"
+)
+
+type PostgresZaloLinkRepository struct{ pool *pgxpool.Pool }
+
+var _ domain.ZaloLinkRepository = (*PostgresZaloLinkRepository)(nil)
+
+func NewPostgresZaloLinkRepository(pool *pgxpool.Pool) *PostgresZaloLinkRepository {
+	return &PostgresZaloLinkRepository{pool: pool}
+}
+
+func (r *PostgresZaloLinkRepository) ReplaceCode(ctx context.Context, userID, codeHash string, expiresAt time.Time) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("zalo link repository replace code: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM zalo_link_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("zalo link repository replace code: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO zalo_link_codes (code_hash, user_id, expires_at) VALUES ($1, $2, $3)`, codeHash, userID, expiresAt); err != nil {
+		return fmt.Errorf("zalo link repository replace code: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+func (r *PostgresZaloLinkRepository) Link(ctx context.Context, codeHash, chatID, displayName string, now time.Time) (domain.ZaloLinkResult, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// FOR UPDATE OF c: two chats sending the same code at once take turns, so one code links once.
+	var userID, account string
+	var expiresAt time.Time
+	var usedAt *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT c.user_id, c.expires_at, c.used_at, COALESCE(NULLIF(u.name, ''), u.email)
+		FROM zalo_link_codes c JOIN users u ON u.id = c.user_id
+		WHERE c.code_hash = $1
+		FOR UPDATE OF c`, codeHash).Scan(&userID, &expiresAt, &usedAt, &account)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ZaloLinkResult{}, nil
+	}
+	if err != nil {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	named := func(o domain.ZaloLinkOutcome) domain.ZaloLinkResult {
+		return domain.ZaloLinkResult{Outcome: o, AccountName: account}
+	}
+
+	var owner string
+	err = tx.QueryRow(ctx, `SELECT user_id FROM zalo_recipients WHERE chat_id = $1`, chatID).Scan(&owner)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	if usedAt != nil {
+		if owner == userID { // same chat, same code: the message came twice
+			return named(domain.ZaloAlreadyLinked), nil
+		}
+		return domain.ZaloLinkResult{}, nil
+	}
+	if !now.Before(expiresAt) {
+		return domain.ZaloLinkResult{}, nil
+	}
+	if owner != "" && owner != userID {
+		return named(domain.ZaloChatTaken), nil
+	}
+
+	var previous string
+	err = tx.QueryRow(ctx, `SELECT chat_id FROM zalo_recipients WHERE user_id = $1`, userID).Scan(&previous)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO zalo_recipients (user_id, chat_id, display_name, linked_at) VALUES ($1, $2, NULLIF($3, ''), $4)
+		ON CONFLICT (user_id) DO UPDATE SET chat_id = EXCLUDED.chat_id, display_name = EXCLUDED.display_name, linked_at = EXCLUDED.linked_at`,
+		userID, chatID, displayName, now)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // the chat was linked to someone else a moment ago
+		return named(domain.ZaloChatTaken), nil
+	}
+	if err != nil {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE zalo_link_codes SET used_at = $2 WHERE code_hash = $1`, codeHash, now); err != nil {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	res := named(domain.ZaloLinkedNow)
+	if previous != chatID {
+		res.ReplacedChatID = previous
+	}
+	return res, nil
+}
+
+func (r *PostgresZaloLinkRepository) GetLink(ctx context.Context, userID string) (bool, string, error) {
+	var name *string
+	err := r.pool.QueryRow(ctx, `SELECT display_name FROM zalo_recipients WHERE user_id = $1`, userID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", fmt.Errorf("zalo link repository get link: %w", err)
+	}
+	if name == nil {
+		return true, "", nil
+	}
+	return true, *name, nil
+}
+
+func (r *PostgresZaloLinkRepository) Unlink(ctx context.Context, userID string) error {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("zalo link repository unlink: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `DELETE FROM zalo_recipients WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("zalo link repository unlink: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM zalo_link_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("zalo link repository unlink: %w", err)
+	}
+	return tx.Commit(ctx)
+}
