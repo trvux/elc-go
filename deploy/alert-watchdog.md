@@ -19,7 +19,7 @@ Script đọc `/var/www/elc-go/.env`, không in token hay mật khẩu, và đư
 
 ## Test của script
 
-`bash deploy/alert-watchdog.test.sh` (khoảng 35 giây, không cần mạng hay Docker): dùng `docker` và `curl` giả. Chạy được trên bash 3.2 của macOS và bash của máy chủ.
+`bash deploy/alert-watchdog.test.sh` (khoảng 50 giây, không cần mạng hay Docker): dùng `docker` và `curl` giả. Chạy được trên bash 3.2 của macOS và bash của máy chủ.
 
 ## Giới hạn
 
