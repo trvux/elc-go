@@ -230,3 +230,73 @@ func TestZaloMovingToAnotherChatReportsTheOldOne(t *testing.T) {
 		}
 	}
 }
+
+func seedLinkedUser(t *testing.T, pool *pgxpool.Pool, role, status, chat string) string {
+	t.Helper()
+	ctx := context.Background()
+	uid := mustSeedUserID(ctx, t, pool)
+	if _, err := pool.Exec(ctx, `UPDATE users SET role = $2::auth_role, status = $3::auth_user_status WHERE id = $1`, uid, role, status); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO zalo_recipients (user_id, chat_id) VALUES ($1, $2)`, uid, chat); err != nil {
+		t.Fatal(err)
+	}
+	return uid
+}
+
+func recipientsOf(t *testing.T, pool *pgxpool.Pool) map[string]bool {
+	t.Helper()
+	ids, err := NewPostgresZaloLinkRepository(pool).ZaloRecipients(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, id := range ids {
+		got[id] = true
+	}
+	return got
+}
+
+func TestZaloRecipientsAreActiveAdminsAndSuperAdminsOnly(t *testing.T) {
+	pool := zaloPool(t)
+	seedLinkedUser(t, pool, "admin", "active", "zz-r-admin")
+	seedLinkedUser(t, pool, "super_admin", "active", "zz-r-super")
+	seedLinkedUser(t, pool, "user", "active", "zz-r-user")
+	seedLinkedUser(t, pool, "member", "active", "zz-r-member")
+	seedLinkedUser(t, pool, "admin", "disabled", "zz-r-disabled")
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM zalo_recipients WHERE chat_id LIKE 'zz-r-%'`)
+	})
+
+	got := recipientsOf(t, pool)
+	for _, want := range []string{"zz-r-admin", "zz-r-super"} {
+		if !got[want] {
+			t.Errorf("%s should receive alerts", want)
+		}
+	}
+	for _, not := range []string{"zz-r-user", "zz-r-member", "zz-r-disabled"} {
+		if got[not] {
+			t.Errorf("%s should not receive alerts", not)
+		}
+	}
+}
+
+func TestZaloDemotedOrDisabledAdminStopsReceivingAtTheNextSend(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	demoted := seedLinkedUser(t, pool, "admin", "active", "zz-r-demoted")
+	disabled := seedLinkedUser(t, pool, "admin", "active", "zz-r-off")
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM zalo_recipients WHERE chat_id LIKE 'zz-r-%'`) })
+	if got := recipientsOf(t, pool); !got["zz-r-demoted"] || !got["zz-r-off"] {
+		t.Fatalf("both should receive first: %v", got)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET role = 'user' WHERE id = $1`, demoted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET status = 'disabled' WHERE id = $1`, disabled); err != nil {
+		t.Fatal(err)
+	}
+	if got := recipientsOf(t, pool); got["zz-r-demoted"] || got["zz-r-off"] {
+		t.Errorf("a demoted or disabled admin still receives: %v", got)
+	}
+}

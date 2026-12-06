@@ -9,8 +9,8 @@ import (
 	"github.com/trvux/elc-go/internal/platform/zalobot"
 )
 
-// Recipients says who gets an alert right now. Today it reads the environment; once admins
-// register themselves (elc-go#58) it reads the database.
+// Recipients says who gets an alert right now: ALERT_ZALO_CHAT_IDS plus the admins who linked
+// their own Zalo (elc-go#58), joined by Union.
 type Recipients func(ctx context.Context) ([]string, error)
 
 type zaloBot struct {

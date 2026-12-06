@@ -139,3 +139,32 @@ func (r *PostgresZaloLinkRepository) Unlink(ctx context.Context, userID string) 
 	}
 	return tx.Commit(ctx)
 }
+
+// ZaloRecipients is the chat ids that get alerts now: linked accounts that are still active and
+// still hold a role that may receive them. The role and status are read at send time, so a
+// demoted or disabled admin stops receiving with no row to clean up. Which roles count is
+// decided by domain.CanReceiveAlerts, not by this query.
+func (r *PostgresZaloLinkRepository) ZaloRecipients(ctx context.Context) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT z.chat_id, u.role::text, u.status::text
+		FROM zalo_recipients z JOIN users u ON u.id = z.user_id
+		ORDER BY z.linked_at`)
+	if err != nil {
+		return nil, fmt.Errorf("zalo recipients: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var chat, role, status string
+		if err := rows.Scan(&chat, &role, &status); err != nil {
+			return nil, fmt.Errorf("zalo recipients: %w", err)
+		}
+		if domain.UserStatus(status) == domain.UserStatusActive && domain.CanReceiveAlerts(role) {
+			ids = append(ids, chat)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("zalo recipients: %w", err)
+	}
+	return ids, nil
+}

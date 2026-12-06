@@ -18,7 +18,9 @@ const emailSubject = "[ELC] Cảnh báo hệ thống"
 type Config struct {
 	ZaloToken   string
 	ZaloChatIDs []string
-	EmailTo     []string
+	// ZaloLinked adds the chats admins linked themselves; nil when nothing reads them.
+	ZaloLinked Recipients
+	EmailTo    []string
 }
 
 // ConfigFromEnv reads ZALO_BOT_TOKEN and ALERT_ZALO_CHAT_IDS (comma-separated). Mail goes to every
@@ -43,14 +45,16 @@ func ConfigFromEnv(getenv func(string) string, adminRoles map[string]string) Con
 // up. It logs one line for each channel it leaves out, never the token.
 func Build(cfg Config, mailer TextMailer, log *zap.Logger) *Notifier {
 	var channels []Channel
-	switch {
-	case cfg.ZaloToken == "":
+	// With a token the channel is on even when ALERT_ZALO_CHAT_IDS is empty: the recipients may
+	// all be admins who linked their own Zalo.
+	if cfg.ZaloToken == "" {
 		log.Warn("alerts: ZALO_BOT_TOKEN not set, Zalo channel is off")
-	case len(cfg.ZaloChatIDs) == 0:
-		log.Warn("alerts: ALERT_ZALO_CHAT_IDS empty, Zalo channel is off")
-	default:
-		ids := cfg.ZaloChatIDs
-		channels = append(channels, NewZaloBot(zaloAPIBase, cfg.ZaloToken, FixedRecipients(ids), &http.Client{Timeout: sendTimeout}))
+	} else {
+		if len(cfg.ZaloChatIDs) == 0 && cfg.ZaloLinked == nil {
+			log.Warn("alerts: ALERT_ZALO_CHAT_IDS empty and no linked recipients, Zalo has nobody to tell")
+		}
+		to := Union(cfg.ZaloChatIDs, cfg.ZaloLinked, log)
+		channels = append(channels, NewZaloBot(zaloAPIBase, cfg.ZaloToken, to, &http.Client{Timeout: sendTimeout}))
 	}
 	switch {
 	case mailer == nil:
