@@ -14,12 +14,17 @@ import (
 	"github.com/trvux/elc-go/internal/auth/domain"
 )
 
-// smtpSendTimeout bounds how long a single SMTP send may take. net/smtp
-// has no built-in deadline, so a hung/slow provider would otherwise block
-// the request (and its goroutine/DB connection) until the OS TCP timeout. It is only the ceiling:
-// a shorter ctx deadline still wins. 30s is above the 25s platform/alert gives each recipient
+// net/smtp has no built-in deadline, so a hung/slow provider would otherwise block the request
+// (and its goroutine/DB connection) until the OS TCP timeout. These are ceilings: a shorter ctx
+// deadline still wins.
+//
+// smtpLoginTimeout is for login mail, sent while the user waits on the request.
+// smtpTextTimeout is for SendText (platform/alert): above the 25s each alert recipient gets
 // (elc-go#74); at 10s the sender cut those mails off whatever the caller allowed.
-const smtpSendTimeout = 30 * time.Second
+const (
+	smtpLoginTimeout = 10 * time.Second
+	smtpTextTimeout  = 30 * time.Second
+)
 
 // SMTPEmailSender sends real emails over SMTP — works with any provider that
 // speaks SMTP (Gmail app password, Amazon SES, Resend, SendGrid, ...), so
@@ -32,6 +37,9 @@ type SMTPEmailSender struct {
 	from       string
 	appBaseURL string
 	auth       smtp.Auth
+
+	// Ceilings per kind of mail; zero means the smtpLoginTimeout / smtpTextTimeout constants.
+	loginTimeout, textTimeout time.Duration
 }
 
 var _ domain.EmailSender = (*SMTPEmailSender)(nil)
@@ -60,14 +68,21 @@ func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken
 			"Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",
 		link, code,
 	)
-	return s.send(ctx, to, subject, body)
+	return s.send(ctx, orDefault(s.loginTimeout, smtpLoginTimeout), to, subject, body)
 }
 
 // SendText sends a plain-text mail with the caller's subject and body. platform/alert uses it,
 // so alerts go out over the same SMTP account and timeouts as the login mails. A header line
 // must be ASCII (RFC 5322), so a Vietnamese subject goes out RFC 2047 encoded.
 func (s *SMTPEmailSender) SendText(ctx context.Context, to, subject, body string) error {
-	return s.send(ctx, to, mime.QEncoding.Encode("utf-8", subject), body)
+	return s.send(ctx, orDefault(s.textTimeout, smtpTextTimeout), to, mime.QEncoding.Encode("utf-8", subject), body)
+}
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d == 0 {
+		return def
+	}
+	return d
 }
 
 // send is a context-aware reimplementation of smtp.SendMail's steps
@@ -83,11 +98,11 @@ func (s *SMTPEmailSender) SendText(ctx context.Context, to, subject, body string
 // this same goroutine fails immediately with an i/o timeout — no separate
 // goroutine ever exists to leak. See
 // docs/rfc/2026-09-02-backend-code-review-round2.md §3.5.
-func (s *SMTPEmailSender) send(ctx context.Context, to, subject, body string) error {
+func (s *SMTPEmailSender) send(ctx context.Context, limit time.Duration, to, subject, body string) error {
 	msg := buildMessage(s.from, to, subject, body)
 	addr := s.host + ":" + s.port
 
-	deadline := time.Now().Add(smtpSendTimeout)
+	deadline := time.Now().Add(limit)
 	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
 		deadline = ctxDeadline
 	}

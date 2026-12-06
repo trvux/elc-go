@@ -13,7 +13,7 @@ import (
 
 // TestSMTPEmailSender_send_RespectsContextCancellation proves an explicit
 // ctx cancellation (not just ctx reaching its deadline) unblocks send()
-// promptly, well before smtpSendTimeout — the exact gap code review found in
+// promptly, well before the ceiling — the exact gap code review found in
 // the first version of the context.WithDeadline-only rewrite of this
 // function (see docs/rfc/2026-09-02-backend-code-review-round2.md §3.5).
 // The fake server here accepts the TCP connection but never writes the SMTP
@@ -54,17 +54,17 @@ func TestSMTPEmailSender_send_RespectsContextCancellation(t *testing.T) {
 	}()
 
 	start := time.Now()
-	err = sender.send(ctx, "to@example.com", "subject", "body")
+	err = sender.send(ctx, smtpLoginTimeout, "to@example.com", "subject", "body")
 	elapsed := time.Since(start)
 
 	if err == nil {
 		t.Fatal("expected an error from a server that never responds")
 	}
-	// smtpSendTimeout is 30s — if cancellation weren't observed, this would
+	// the ceiling is 10s — if cancellation weren't observed, this would
 	// take that long (or the ctx.Deadline() computed at call start, which
 	// there isn't one of here since ctx has no deadline, only Done()).
 	// Generous upper bound to stay non-flaky under CI load while still
-	// clearly proving cancellation was honored, not the 30s constant.
+	// clearly proving cancellation was honored, not the ceiling.
 	if elapsed > 3*time.Second {
 		t.Errorf("send() took %v to return after ctx was canceled at ~150ms — cancellation was not observed promptly", elapsed)
 	}
@@ -182,5 +182,64 @@ func TestSMTPEmailSender_SendText_DeliversAMailWithAnEncodedSubject(t *testing.T
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the fake server never got a mail")
+	}
+}
+
+// hungSMTP accepts connections and never says a word.
+func hungSMTP(t *testing.T) *SMTPEmailSender {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() })
+		}
+	}()
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	return &SMTPEmailSender{host: host, port: port, from: "f@example.com", auth: smtp.PlainAuth("", "u", "p", host)}
+}
+
+func timeIt(f func() error) (time.Duration, error) {
+	start := time.Now()
+	err := f()
+	return time.Since(start), err
+}
+
+// Login mail and alert mail have different ceilings: login waits on a user, alerts may be slow.
+func TestSMTPEmailSender_CeilingDiffersByKindOfMail(t *testing.T) {
+	s := hungSMTP(t)
+	s.loginTimeout, s.textTimeout = 150*time.Millisecond, 700*time.Millisecond
+
+	d, err := timeIt(func() error { return s.SendMagicLink(context.Background(), "to@example.com", "tok", "123456") })
+	if err == nil || d < 100*time.Millisecond || d > 500*time.Millisecond {
+		t.Errorf("SendMagicLink: err=%v after %v, want failure near the login ceiling (150ms)", err, d)
+	}
+	d, err = timeIt(func() error { return s.SendText(context.Background(), "to@example.com", "s", "b") })
+	if err == nil || d < 500*time.Millisecond || d > 2*time.Second {
+		t.Errorf("SendText: err=%v after %v, want failure near the text ceiling (700ms)", err, d)
+	}
+}
+
+func TestSMTPEmailSender_ShorterContextDeadlineBeatsCeiling(t *testing.T) {
+	s := hungSMTP(t)
+	s.textTimeout = 10 * time.Second
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Millisecond)
+	defer cancel()
+	d, err := timeIt(func() error { return s.SendText(ctx, "to@example.com", "s", "b") })
+	if err == nil || d > 2*time.Second {
+		t.Errorf("err=%v after %v, want the 120ms ctx deadline to win", err, d)
+	}
+}
+
+func TestSMTPEmailSender_DefaultCeilings(t *testing.T) {
+	if smtpLoginTimeout != 10*time.Second || smtpTextTimeout != 30*time.Second {
+		t.Fatalf("login %v, text %v", smtpLoginTimeout, smtpTextTimeout)
 	}
 }
