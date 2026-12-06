@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"go.uber.org/zap"
 
+	"github.com/trvux/elc-go/internal/auth/application"
 	"github.com/trvux/elc-go/internal/auth/domain"
 	"github.com/trvux/elc-go/internal/platform/httpserver"
 )
-
-const secretToken = "SECRET-TOKEN-123"
 
 // tokens: the bearer string is the role, the user id is "u-<role>".
 type fakeVerifier struct{}
@@ -257,10 +257,59 @@ func TestWithoutAZaloTokenEveryRouteAnswers503AndNothingRuns(t *testing.T) {
 	}
 }
 
-func TestNoResponseCarriesTheToken(t *testing.T) {
-	f := &fakeLinks{pollErr: &domain.ZaloAPIError{Err: errors.New("zalo request Post: dial tcp: refused")}}
-	rec := do(t, newRouter(NewZaloHandler(f, "")), "POST", "/admin/zalo/link/check", "admin", "")
-	if strings.Contains(rec.Body.String(), secretToken) {
-		t.Errorf("token in %s", rec.Body)
+// The real service with a Zalo that never answers: the admin gets 504, not an empty 200.
+type hangingBot struct{}
+
+func (hangingBot) GetUpdates(ctx context.Context, _ int) ([]domain.ZaloUpdate, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+func (hangingBot) SendMessage(context.Context, string, string) error { return nil }
+
+type noLinkRepo struct{ domain.ZaloLinkRepository }
+
+func (noLinkRepo) GetLink(context.Context, string) (bool, string, error) { return false, "", nil }
+
+func TestCheckWithTheRealServiceAndAHangingZaloAnswers504(t *testing.T) {
+	svc := application.NewZaloLinkService(hangingBot{}, noLinkRepo{}, zap.NewNop()).WithBudget(50 * time.Millisecond)
+	start := time.Now()
+	rec := do(t, newRouter(NewZaloHandler(svc, "")), "POST", "/admin/zalo/link/check", "admin", "")
+	m := decode(t, rec)
+	if rec.Code != http.StatusGatewayTimeout || m["code"] != "ZALO_TIMEOUT" || time.Since(start) > 2*time.Second {
+		t.Fatalf("got %d %v after %v", rec.Code, m, time.Since(start))
+	}
+}
+
+func TestEveryAnswerIsNotCachedBecauseTheyCarryCodesAndNames(t *testing.T) {
+	h := newRouter(NewZaloHandler(&fakeLinks{linked: true, name: "An"}, ""))
+	for _, rt := range allRoutes {
+		if rec := do(t, h, rt[0], rt[1], "admin", ""); rec.Header().Get("Cache-Control") != "no-store" {
+			t.Errorf("%s %s: Cache-Control %q", rt[0], rt[1], rec.Header().Get("Cache-Control"))
+		}
+	}
+}
+
+func TestACallerWhoGaveUpIsNotAnError(t *testing.T) {
+	f := &fakeLinks{pollWait: true}
+	h := newRouter(NewZaloHandler(f, ""))
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("POST", "/admin/zalo/link/check", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer admin")
+	rec := httptest.NewRecorder()
+	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
+	h.ServeHTTP(rec, req)
+	if rec.Code >= 500 {
+		t.Errorf("a client that left got %d", rec.Code)
+	}
+}
+
+func TestBotUsernameIsTrimmedAndDotsAloneAreNotNames(t *testing.T) {
+	if got := NewZaloHandler(&fakeLinks{}, "  elcbot \n").botURL; got != "https://zalo.me/elcbot" {
+		t.Errorf("got %q", got)
+	}
+	for _, bad := range []string{".", "..", ".x", "a/b"} {
+		if got := NewZaloHandler(&fakeLinks{}, bad).botURL; got != "" {
+			t.Errorf("%q gave %q", bad, got)
+		}
 	}
 }

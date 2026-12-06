@@ -44,19 +44,24 @@ func (r *PostgresZaloLinkRepository) Link(ctx context.Context, codeHash, chatID,
 	defer tx.Rollback(ctx)
 
 	// FOR UPDATE OF c: two chats sending the same code at once take turns, so one code links once.
-	var userID, account string
+	var userID, account, role, status string
 	var expiresAt time.Time
 	var usedAt *time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT c.user_id, c.expires_at, c.used_at, COALESCE(NULLIF(u.name, ''), u.email)
+		SELECT c.user_id, c.expires_at, c.used_at, COALESCE(NULLIF(u.name, ''), u.email), u.role::text, u.status::text
 		FROM zalo_link_codes c JOIN users u ON u.id = c.user_id
 		WHERE c.code_hash = $1
-		FOR UPDATE OF c`, codeHash).Scan(&userID, &expiresAt, &usedAt, &account)
+		FOR UPDATE OF c`, codeHash).Scan(&userID, &expiresAt, &usedAt, &account, &role, &status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ZaloLinkResult{}, nil
 	}
 	if err != nil {
 		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
+	}
+	// Asked for a code as an admin, then demoted or disabled: the code is not honoured, so the
+	// person is not told "registered" for alerts they will never get.
+	if domain.UserStatus(status) != domain.UserStatusActive || !domain.CanReceiveAlerts(role) {
+		return domain.ZaloLinkResult{}, nil
 	}
 	named := func(o domain.ZaloLinkOutcome) domain.ZaloLinkResult {
 		return domain.ZaloLinkResult{Outcome: o, AccountName: account}

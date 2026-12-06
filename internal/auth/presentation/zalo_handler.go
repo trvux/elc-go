@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -27,7 +28,7 @@ type ZaloLinks interface {
 // only ends a call that Poll's own limits did not. The server has no WriteTimeout.
 const checkTimeout = 30 * time.Second
 
-var botUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9._]{1,64}$`)
+var botUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._]{0,63}$`)
 
 // ZaloHandler serves an admin's own Zalo link. The user is always the one in the token: no route
 // names another user, so an admin cannot create, check or remove someone else's link.
@@ -49,8 +50,8 @@ func NewZaloHandler(svc ZaloLinks, botUsername string) *ZaloHandler {
 		codeLimiter:  ratelimit.New(5, 10*time.Minute),
 		checkLimiter: ratelimit.New(30, 10*time.Minute),
 	}
-	if botUsernamePattern.MatchString(botUsername) {
-		h.botURL = "https://zalo.me/" + botUsername
+	if botUsernamePattern.MatchString(strings.TrimSpace(botUsername)) {
+		h.botURL = "https://zalo.me/" + strings.TrimSpace(botUsername)
 	}
 	return h
 }
@@ -62,10 +63,19 @@ func RegisterZaloRoutes(r chi.Router, h *ZaloHandler, verifier httpserver.TokenV
 		r.Use(httpserver.RequireAuth(verifier))
 		r.Use(httpserver.RequirePermission(domain.CanReceiveAlerts))
 		r.Use(h.requireConfigured)
+		r.Use(noStore)
 		r.Post("/link", h.CreateCode)
 		r.Post("/link/check", h.Check)
 		r.Get("/me", h.Me)
 		r.Delete("/me", h.Unlink)
+	})
+}
+
+// noStore keeps codes and names out of any cache, on every route of the group.
+func noStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -90,8 +100,6 @@ func (h *ZaloHandler) CreateCode(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, err)
 		return
 	}
-	// The code is a secret for ten minutes.
-	w.Header().Set("Cache-Control", "no-store")
 	httpserver.WriteJSON(w, http.StatusOK, zaloLinkResponse{Code: code, ExpiresAt: expires.UTC().Format(time.RFC3339), BotURL: h.botURL})
 }
 
@@ -106,6 +114,9 @@ func (h *ZaloHandler) Check(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	linked, err := h.svc.Poll(ctx, uid)
 	if err != nil {
+		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+			return // the admin closed the page: nobody is waiting for an answer, and it is no fault
+		}
 		httpserver.WriteError(w, zaloFailure(err))
 		return
 	}
@@ -142,10 +153,10 @@ func (h *ZaloHandler) Unlink(w http.ResponseWriter, r *http.Request) {
 func zaloFailure(err error) error {
 	var zerr *domain.ZaloAPIError
 	switch {
+	case errors.Is(err, domain.ErrZaloTimeout), errors.Is(err, context.DeadlineExceeded):
+		return &apperr.AppError{Code: "ZALO_TIMEOUT", Message: "Zalo trả lời quá chậm, thử lại sau", Status: http.StatusGatewayTimeout, Err: err}
 	case errors.As(err, &zerr):
 		return &apperr.AppError{Code: "ZALO_ERROR", Message: zerr.Error(), Status: http.StatusBadGateway, Err: err}
-	case errors.Is(err, context.DeadlineExceeded):
-		return &apperr.AppError{Code: "ZALO_TIMEOUT", Message: "Zalo trả lời quá chậm, thử lại sau", Status: http.StatusGatewayTimeout, Err: err}
 	default:
 		return err
 	}

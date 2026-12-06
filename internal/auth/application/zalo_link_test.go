@@ -423,8 +423,9 @@ func TestPollStopsAtItsDeadlineAndDoesNotHoldOthersLonger(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 
 	start := time.Now()
-	linked, err := rig.svc.Poll(context.Background(), "u2") // waits for the lock, then gives up with the budget
-	if err != nil || linked {
+	// waits for the lock, then gives up with the budget; Zalo never answered it either, so it says so
+	linked, err := rig.svc.Poll(context.Background(), "u2")
+	if linked || (err != nil && !errors.Is(err, domain.ErrZaloTimeout)) {
 		t.Fatalf("got %v, %v", linked, err)
 	}
 	if d := time.Since(start); d > 400*time.Millisecond {
@@ -636,5 +637,39 @@ func TestThePollsFinalReadHasItsOwnDeadline(t *testing.T) {
 	}
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("poll took %v", d)
+	}
+}
+
+// A Zalo that never answers is a failure to report, not "no new messages".
+func TestPollWhenZaloNeverAnswersReportsATimeoutNotNoUpdates(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.svc.budget = 50 * time.Millisecond
+	rig.bot.block = make(chan struct{})
+	linked, err := rig.svc.Poll(context.Background(), "u1")
+	var zerr *domain.ZaloAPIError
+	if linked || !errors.As(err, &zerr) || !strings.Contains(err.Error(), "quá chậm") {
+		t.Fatalf("got %v, %v, want a ZaloAPIError saying Zalo is too slow", linked, err)
+	}
+}
+
+// Messages already read before the deadline still count: a deadline after real work is not a failure.
+func TestPollDeadlineAfterReadingSomethingIsNotAnError(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.svc.budget = 150 * time.Millisecond
+	rig.say("noise", "chào")
+	rig.bot.block = nil
+	rig.bot.delay = 200 * time.Millisecond // the first answer comes after the deadline, ignoring ctx
+	if _, err := rig.svc.Poll(context.Background(), "u1"); err != nil {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPollCancelledByTheCallerIsTheCallersError(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.bot.block = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
+	if _, err := rig.svc.Poll(ctx, "u1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v, want context.Canceled", err)
 	}
 }

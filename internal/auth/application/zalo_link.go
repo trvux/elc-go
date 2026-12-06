@@ -81,6 +81,12 @@ func NewZaloLinkService(bot domain.ZaloBot, repo domain.ZaloLinkRepository, log 
 	}
 }
 
+// WithBudget sets how long one Poll may take (default 15 seconds). For tests and tuning.
+func (s *ZaloLinkService) WithBudget(d time.Duration) *ZaloLinkService {
+	s.budget = d
+	return s
+}
+
 // NewCode makes the user's one-time code, replacing any earlier one. The code is shown once
 // (ELC-XXXXXXXX); only its hash is kept.
 func (s *ZaloLinkService) NewCode(ctx context.Context, userID string) (string, time.Time, error) {
@@ -134,8 +140,14 @@ func (s *ZaloLinkService) drain(ctx, pollCtx context.Context) error {
 		switch {
 		case errors.Is(err, domain.ErrZaloNoUpdates):
 			return nil
+		case err != nil && ctx.Err() != nil:
+			return ctx.Err() // the caller left; not our deadline
+		case err != nil && pollCtx.Err() != nil && seen == 0:
+			// Zalo did not answer even once in the whole budget: that is a failure to report,
+			// not "no new messages", or the admin would see "not linked" with no hint why.
+			return &domain.ZaloAPIError{Err: domain.ErrZaloTimeout}
 		case err != nil && pollCtx.Err() != nil:
-			return nil // our own deadline, not Zalo's failure
+			return nil // our own deadline after real work, not Zalo's failure
 		case err != nil:
 			return err
 		case len(ups) == 0:

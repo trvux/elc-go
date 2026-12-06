@@ -300,3 +300,32 @@ func TestZaloDemotedOrDisabledAdminStopsReceivingAtTheNextSend(t *testing.T) {
 		t.Errorf("a demoted or disabled admin still receives: %v", got)
 	}
 }
+
+// An admin demoted or disabled after asking for a code must not be told "registered".
+func TestZaloLinkRefusesAnAccountThatCannotReceiveAlerts(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	repo := NewPostgresZaloLinkRepository(pool)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM zalo_recipients WHERE chat_id LIKE 'zz-e-%'`) })
+	cases := []struct{ name, role, status string }{{"demoted", "user", "active"}, {"disabled", "admin", "disabled"}, {"member", "member", "active"}}
+	for _, c := range cases {
+		uid := mustSeedUserID(ctx, t, pool)
+		if _, err := pool.Exec(ctx, `UPDATE users SET role = $2::auth_role, status = $3::auth_user_status WHERE id = $1`, uid, c.role, c.status); err != nil {
+			t.Fatal(err)
+		}
+		hash, chat := "zz-e-h-"+c.name, "zz-e-chat-"+c.name
+		if err := repo.ReplaceCode(ctx, uid, hash, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		res, err := repo.Link(ctx, hash, chat, "x", time.Now())
+		if err != nil || res.Outcome != domain.ZaloNoMatch {
+			t.Errorf("%s: %+v, %v, want no match", c.name, res, err)
+		}
+		if n := countRows(t, pool, `SELECT count(*) FROM zalo_recipients WHERE user_id = $1`, uid); n != 0 {
+			t.Errorf("%s: linked anyway", c.name)
+		}
+		if n := countRows(t, pool, `SELECT count(*) FROM zalo_link_codes WHERE code_hash = $1 AND used_at IS NOT NULL`, hash); n != 0 {
+			t.Errorf("%s: the code was spent", c.name)
+		}
+	}
+}
