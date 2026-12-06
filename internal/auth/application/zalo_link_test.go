@@ -22,6 +22,9 @@ type fakeZaloBot struct {
 	replies []reply
 	err     error // returned once the queue is empty, instead of ErrZaloNoUpdates
 	block   chan struct{}
+	batch   bool          // hand out the whole queue in one call
+	delay   time.Duration // answer this late, ignoring the context (a reply already on the wire)
+	empty   bool          // answer "ok, no events" instead of 408
 }
 
 type reply struct{ ChatID, Text string }
@@ -38,20 +41,34 @@ func (b *fakeZaloBot) GetUpdates(ctx context.Context, _ int) ([]domain.ZaloUpdat
 		case <-block:
 		}
 	}
+	if b.delay > 0 {
+		time.Sleep(b.delay)
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if len(b.queue) == 0 {
+		if b.empty {
+			return []domain.ZaloUpdate{}, nil
+		}
 		if b.err != nil {
 			return nil, b.err
 		}
 		return nil, domain.ErrZaloNoUpdates
+	}
+	if b.batch {
+		out := b.queue
+		b.queue = nil
+		return out, nil
 	}
 	u := b.queue[0]
 	b.queue = b.queue[1:]
 	return []domain.ZaloUpdate{u}, nil
 }
 
-func (b *fakeZaloBot) SendMessage(_ context.Context, chatID, text string) error {
+func (b *fakeZaloBot) SendMessage(ctx context.Context, chatID, text string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.replies = append(b.replies, reply{chatID, text})
@@ -72,13 +89,14 @@ type fakeCode struct {
 
 // fakeZaloRepo follows the rules of the SQL repository, in memory.
 type fakeZaloRepo struct {
-	mu        sync.Mutex
-	codes     map[string]*fakeCode // by hash
-	chats     map[string]string    // user -> chat
-	names     map[string]string    // user -> display name from Zalo
-	accounts  map[string]string    // user -> account name
-	linkErr   error
-	linkCalls int
+	mu          sync.Mutex
+	codes       map[string]*fakeCode // by hash
+	chats       map[string]string    // user -> chat
+	names       map[string]string    // user -> display name from Zalo
+	accounts    map[string]string    // user -> account name
+	linkErr     error
+	linkErrOnce bool // linkErr applies to the first Link call only
+	linkCalls   int
 }
 
 func newFakeZaloRepo(accounts map[string]string) *fakeZaloRepo {
@@ -97,12 +115,19 @@ func (r *fakeZaloRepo) ReplaceCode(_ context.Context, userID, hash string, exp t
 	return nil
 }
 
-func (r *fakeZaloRepo) Link(_ context.Context, hash, chat, name string, now time.Time) (domain.ZaloLinkResult, error) {
+func (r *fakeZaloRepo) Link(ctx context.Context, hash, chat, name string, now time.Time) (domain.ZaloLinkResult, error) {
+	if err := ctx.Err(); err != nil { // like pgx: a cancelled context fails the query
+		return domain.ZaloLinkResult{}, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.linkCalls++
 	if r.linkErr != nil {
-		return domain.ZaloLinkResult{}, r.linkErr
+		err := r.linkErr
+		if r.linkErrOnce {
+			r.linkErr = nil
+		}
+		return domain.ZaloLinkResult{}, err
 	}
 	c, ok := r.codes[hash]
 	if !ok {
@@ -123,9 +148,13 @@ func (r *fakeZaloRepo) Link(_ context.Context, hash, chat, name string, now time
 			return domain.ZaloLinkResult{Outcome: domain.ZaloChatTaken, AccountName: acct}, nil
 		}
 	}
+	old := r.chats[c.userID]
 	r.chats[c.userID], r.names[c.userID] = chat, name
 	c.used = true
-	return domain.ZaloLinkResult{Outcome: domain.ZaloLinkedNow, AccountName: acct}, nil
+	if old == chat {
+		old = ""
+	}
+	return domain.ZaloLinkResult{Outcome: domain.ZaloLinkedNow, AccountName: acct, ReplacedChatID: old}, nil
 }
 
 func (r *fakeZaloRepo) GetLink(_ context.Context, userID string) (bool, string, error) {
@@ -499,5 +528,77 @@ func TestStatusAndUnlink(t *testing.T) {
 	}
 	if linked, _, _ := rig.svc.Status(ctx, "u1"); linked {
 		t.Error("still linked after unlink")
+	}
+}
+
+func TestADatabaseErrorOnTheFirstMessageDoesNotLoseTheNext(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.bot.batch = true
+	rig.say("chat-1", rig.code(t, "u1"))
+	rig.say("chat-2", rig.code(t, "u2"))
+	rig.repo.linkErr, rig.repo.linkErrOnce = errors.New("database blip"), true
+	if _, err := rig.svc.Poll(context.Background(), "u2"); err == nil {
+		t.Fatal("want the first error back")
+	}
+	if rig.repo.chats["u2"] != "chat-2" {
+		t.Error("the message after the failed one was dropped; Zalo will not send it again")
+	}
+}
+
+func TestTheDeadlineArrivingMidBatchStillLinksTheMessagesAlreadyRead(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.svc.budget = 30 * time.Millisecond
+	rig.bot.batch = true
+	rig.bot.delay = 80 * time.Millisecond // the answer lands after the deadline
+	rig.say("chat-1", rig.code(t, "u1"))
+	rig.say("chat-2", rig.code(t, "u2"))
+	if !rig.poll(t, "u1") {
+		t.Error("u1 not linked")
+	}
+	if rig.repo.chats["u2"] != "chat-2" {
+		t.Error("u2's message was dropped")
+	}
+	if len(rig.bot.said()) != 2 {
+		t.Errorf("replies %+v, want 2", rig.bot.said())
+	}
+}
+
+func TestAnEmptyOkAnswerEndsThePollInsteadOfSpinning(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.bot.empty = true
+	done := make(chan struct{})
+	go func() { rig.poll(t, "u1"); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("poll kept calling getUpdates on empty answers")
+	}
+	if rig.bot.polls > 2 {
+		t.Errorf("%d calls for nothing", rig.bot.polls)
+	}
+}
+
+func TestOnlyCodesWithTheELCPrefixCountAsWrong(t *testing.T) {
+	rig := newZaloRig(t)
+	code := rig.code(t, "u1")
+	for i := 0; i < 6; i++ {
+		rig.say("admin", "data text") // two 4-letter words: looks like a bare code
+	}
+	rig.say("admin", code)
+	if !rig.poll(t, "u1") {
+		t.Fatal("ordinary chatter muted the admin")
+	}
+}
+
+func TestMovingToAnotherChatTellsTheOldOne(t *testing.T) {
+	rig := newZaloRig(t)
+	rig.say("chat-old", rig.code(t, "u1"))
+	rig.poll(t, "u1")
+	rig.bot.replies = nil
+	rig.say("chat-new", rig.code(t, "u1"))
+	rig.poll(t, "u1")
+	got := rig.bot.said()
+	if len(got) != 2 || got[1].ChatID != "chat-old" || !strings.Contains(got[1].Text, "Admin Một") {
+		t.Fatalf("replies %+v, want the confirmation and a notice to chat-old", got)
 	}
 }

@@ -41,6 +41,8 @@ type ZaloLinkResult struct {
 	Outcome ZaloLinkOutcome
 	// AccountName is the admin account the code belongs to; set unless Outcome is ZaloNoMatch.
 	AccountName string
+	// ReplacedChatID is the chat this admin had before, when ZaloLinkedNow moved them to a new one.
+	ReplacedChatID string
 }
 
 // ZaloLinkRepository keeps one-time codes (only their hashes) and the chat each admin linked.

@@ -31,10 +31,14 @@ const (
 	zaloMuteFor   = time.Hour
 	zaloMaxGuess  = 5 // codes read from one message
 	zaloMuteSweep = 1000
+
+	// Messages already read are gone from Zalo, so they are processed even if the poll's own
+	// deadline has passed; this is how long that may take.
+	zaloHandleBudget = 5 * time.Second
 )
 
 // A code is 4 + 4 characters, maybe split by a space or dash, maybe after "ELC".
-var zaloCodePattern = regexp.MustCompile(`(?i)(?:\belc[\s-]*|\b)([0-9a-z]{4})[\s-]?([0-9a-z]{4})\b`)
+var zaloCodePattern = regexp.MustCompile(`(?i)(?:(\belc[\s-]*)|\b)([0-9a-z]{4})[\s-]?([0-9a-z]{4})\b`)
 
 // ZaloLinkService lets an admin link their Zalo to the alert bot with a one-time code.
 // Nothing here listens: the admin presses a button, the server reads the bot's inbox once.
@@ -100,7 +104,7 @@ func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error)
 	select {
 	case s.lock <- struct{}{}:
 		defer func() { <-s.lock }()
-		if err := s.drain(pollCtx); err != nil {
+		if err := s.drain(ctx, pollCtx); err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
@@ -113,22 +117,33 @@ func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error)
 	return linked, err
 }
 
-func (s *ZaloLinkService) drain(ctx context.Context) error {
+// drain reads the inbox while pollCtx lives, and always finishes the messages it has read.
+// The deadline only stops new getUpdates calls: a message Zalo already handed over is not
+// handed over again.
+func (s *ZaloLinkService) drain(ctx, pollCtx context.Context) error {
 	for seen := 0; seen < zaloPollMaxMsgs; {
-		ups, err := s.bot.GetUpdates(ctx, zaloPollWait)
+		ups, err := s.bot.GetUpdates(pollCtx, zaloPollWait)
 		switch {
 		case errors.Is(err, domain.ErrZaloNoUpdates):
 			return nil
-		case err != nil && ctx.Err() != nil:
+		case err != nil && pollCtx.Err() != nil:
 			return nil // our own deadline, not Zalo's failure
 		case err != nil:
 			return err
+		case len(ups) == 0:
+			return nil // "ok" with nothing in it: same as no more updates, and it must not spin
 		}
+		seen += len(ups)
+		hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), zaloHandleBudget)
+		var first error
 		for _, u := range ups {
-			seen++
-			if err := s.handle(ctx, u); err != nil {
-				return err
+			if err := s.handle(hctx, u); err != nil && first == nil {
+				first = err
 			}
+		}
+		cancel()
+		if first != nil {
+			return first
 		}
 	}
 	return nil
@@ -145,18 +160,19 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 	if len(codes) == 0 {
 		return nil // ordinary chat, not a try
 	}
-	good := false
-	for _, code := range codes {
-		res, err := s.repo.Link(ctx, zaloHash(code), u.ChatID, u.SenderName, s.now())
+	good, tried := false, false
+	for _, c := range codes {
+		tried = tried || c.prefixed
+		res, err := s.repo.Link(ctx, zaloHash(c.code), u.ChatID, u.SenderName, s.now())
 		if err != nil {
 			return fmt.Errorf("zalo link: %w", err)
 		}
 		switch res.Outcome {
 		case domain.ZaloLinkedNow:
 			good = true
-			// A failed reply does not undo the link, and must not fail the poll.
-			if err := s.bot.SendMessage(ctx, u.ChatID, "Đã đăng ký nhận cảnh báo ELC cho tài khoản "+res.AccountName+". Muốn dừng, huỷ trong trang quản trị."); err != nil {
-				s.log.Warn("zalo link: could not send the confirmation", zap.String("chat", zalobot.Mask(u.ChatID)), zap.Error(err))
+			s.reply(ctx, u.ChatID, "Đã đăng ký nhận cảnh báo ELC cho tài khoản "+res.AccountName+". Muốn dừng, huỷ trong trang quản trị.")
+			if res.ReplacedChatID != "" {
+				s.reply(ctx, res.ReplacedChatID, "Tài khoản "+res.AccountName+" vừa chuyển nhận cảnh báo ELC sang một Zalo khác. Zalo này sẽ không nhận nữa.")
 			}
 		case domain.ZaloAlreadyLinked:
 			good = true
@@ -164,10 +180,19 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 			s.log.Warn("zalo link: this chat already belongs to another account, nothing moved", zap.String("chat", zalobot.Mask(u.ChatID)))
 		}
 	}
-	if !good {
+	// A bare 8-character word is tried against the codes, but only an "ELC-" try counts as a
+	// wrong guess: an admin typing ordinary words must not lock themselves out.
+	if !good && tried {
 		s.countWrong(u.ChatID)
 	}
 	return nil
+}
+
+// reply sends a notice. A failed one does not undo the link, and must not fail the poll.
+func (s *ZaloLinkService) reply(ctx context.Context, chatID, text string) {
+	if err := s.bot.SendMessage(ctx, chatID, text); err != nil {
+		s.log.Warn("zalo link: could not send a notice", zap.String("chat", zalobot.Mask(chatID)), zap.Error(err))
+	}
 }
 
 // Status says whether the user has a linked Zalo and the name Zalo showed for it.
@@ -211,16 +236,21 @@ func (s *ZaloLinkService) countWrong(chatID string) {
 	}
 }
 
-// zaloCodesIn finds the codes a message may hold, as 8 upper-case Crockford characters.
-// Crockford reads O as 0 and I or L as 1, so a code copied by eye still works.
-func zaloCodesIn(text string) []string {
-	var out []string
+type zaloCandidate struct {
+	code     string // 8 upper-case Crockford characters
+	prefixed bool   // the text said "ELC", so the sender meant a code
+}
+
+// zaloCodesIn finds the codes a message may hold. Crockford reads O as 0 and I or L as 1, so
+// a code copied by eye still works.
+func zaloCodesIn(text string) []zaloCandidate {
+	var out []zaloCandidate
 	for _, m := range zaloCodePattern.FindAllStringSubmatch(text, -1) {
-		code := strings.NewReplacer("O", "0", "I", "1", "L", "1").Replace(strings.ToUpper(m[1] + m[2]))
+		code := strings.NewReplacer("O", "0", "I", "1", "L", "1").Replace(strings.ToUpper(m[2] + m[3]))
 		if strings.Trim(code, zaloCodeAlphabet) != "" {
 			continue
 		}
-		out = append(out, code)
+		out = append(out, zaloCandidate{code: code, prefixed: m[1] != ""})
 		if len(out) == zaloMaxGuess {
 			break
 		}
