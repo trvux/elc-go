@@ -49,14 +49,15 @@ func TestEmailKeepsGoingAfterOneRecipientFails(t *testing.T) {
 
 // slowMailer takes `delay` per mail, or gives up when its ctx ends, as the real SMTP sender does.
 type slowMailer struct {
-	delay time.Duration
-	per   map[string]time.Duration // overrides delay for one address
-	mu    sync.Mutex
-	done  []string
-	fail  map[string]error
+	delay  time.Duration
+	per    map[string]time.Duration // overrides delay for one address
+	mu     sync.Mutex
+	done   []string
+	bodies []string
+	fail   map[string]error
 }
 
-func (s *slowMailer) SendText(ctx context.Context, to, _, _ string) error {
+func (s *slowMailer) SendText(ctx context.Context, to, _, body string) error {
 	d := s.delay
 	if x, ok := s.per[to]; ok {
 		d = x
@@ -71,6 +72,7 @@ func (s *slowMailer) SendText(ctx context.Context, to, _, _ string) error {
 	}
 	s.mu.Lock()
 	s.done = append(s.done, to)
+	s.bodies = append(s.bodies, body)
 	s.mu.Unlock()
 	return nil
 }
@@ -81,7 +83,7 @@ func (s *slowMailer) got() []string {
 	return append([]string(nil), s.done...)
 }
 
-// Scaled down: 80ms per mail stands for ~8s, the per-recipient limit 100ms for 25s.
+// Scaled down: 40ms per mail stands for ~8s, the per-recipient limit 100ms for 25s.
 func slowEmail(m TextMailer, to ...string) *emailChannel {
 	e := NewEmail(m, to, "s").(*emailChannel)
 	e.perRecipient = 100 * time.Millisecond
@@ -89,7 +91,7 @@ func slowEmail(m TextMailer, to ...string) *emailChannel {
 }
 
 func TestEmailGivesEachRecipientItsOwnDeadline(t *testing.T) {
-	m := &slowMailer{delay: 80 * time.Millisecond}
+	m := &slowMailer{delay: 40 * time.Millisecond}
 	e := slowEmail(m, "a@x.vn", "b@x.vn", "c@x.vn")
 	// 3 x 80ms is far past one 100ms limit; each recipient must get a fresh one.
 	ctx, cancel := context.WithTimeout(context.Background(), e.Budget())
@@ -104,7 +106,7 @@ func TestEmailGivesEachRecipientItsOwnDeadline(t *testing.T) {
 
 func TestEmailBudgetCoversEveryRecipient(t *testing.T) {
 	e := slowEmail(&slowMailer{}, "a@x.vn", "b@x.vn", "c@x.vn")
-	if got, want := e.Budget(), 300*time.Millisecond; got != want {
+	if got, want := e.Budget(), 300*time.Millisecond+emailBudgetSlack; got != want {
 		t.Fatalf("budget %v, want %v", got, want)
 	}
 }
@@ -119,5 +121,26 @@ func TestEmailSlowRecipientDoesNotBlockTheNext(t *testing.T) {
 	}
 	if got := m.got(); len(got) != 1 || got[0] != "b@x.vn" {
 		t.Fatalf("got %v, want b@x.vn served", got)
+	}
+}
+
+// If the parent ctx is already over, the later recipients fail at once instead of each waiting.
+func TestEmailParentDeadlineOverFailsTheRestAtOnce(t *testing.T) {
+	m := &slowMailer{delay: 40 * time.Millisecond}
+	e := slowEmail(m, "a@x.vn", "b@x.vn", "c@x.vn")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	err := e.Send(ctx, "x")
+	if time.Since(start) > 30*time.Millisecond {
+		t.Fatalf("took %v, want an immediate failure", time.Since(start))
+	}
+	for _, r := range []string{"recipient 1", "recipient 2", "recipient 3"} {
+		if err == nil || !strings.Contains(err.Error(), r) {
+			t.Fatalf("got %v, want %s failed", err, r)
+		}
+	}
+	if len(m.got()) != 0 {
+		t.Fatalf("mailed %v with no time left", m.got())
 	}
 }

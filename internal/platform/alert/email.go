@@ -12,6 +12,10 @@ import (
 // third (elc-go#74).
 const emailRecipientTimeout = 25 * time.Second
 
+// emailBudgetSlack is added to the channel total so the last recipient is not cut short by the
+// small gaps between mails.
+const emailBudgetSlack = 5 * time.Second
+
 // TextMailer sends one plain-text mail. auth/infrastructure.SMTPEmailSender is the real one.
 type TextMailer interface {
 	SendText(ctx context.Context, to, subject, body string) error
@@ -25,9 +29,10 @@ type emailChannel struct {
 	perRecipient time.Duration // emailRecipientTimeout unless a test shortens it
 }
 
-// Budget is the whole channel's time: every recipient may use its full limit, one after another.
+// Budget is the whole channel's time: every recipient may use its full limit, one after another,
+// plus a little slack.
 func (e *emailChannel) Budget() time.Duration {
-	return time.Duration(len(e.to)) * e.perRecipient
+	return time.Duration(len(e.to))*e.perRecipient + emailBudgetSlack
 }
 
 // NewEmail mails every address in `to` separately, so one bad address does not hide the others.
