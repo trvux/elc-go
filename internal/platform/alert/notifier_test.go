@@ -222,3 +222,56 @@ func TestNotifierSendsEmailWhenZaloHasNoRecipients(t *testing.T) {
 		t.Fatalf("want one warning for zalo, got %v", logs.All())
 	}
 }
+
+func TestNotifierLetsAnEmailChannelUseItsOwnBudget(t *testing.T) {
+	m := &slowMailer{delay: 40 * time.Millisecond}
+	e := slowEmail(m, "a@x.vn", "b@x.vn", "c@x.vn")
+	other := &fakeChannel{name: "zalo"}
+	n, _, logs := newTestNotifier(e, other)
+	n.timeout = 20 * time.Millisecond // the general limit would cut the first mail
+
+	start := time.Now()
+	n.Report(context.Background(), "k", true, "hỏng")
+	if time.Since(start) > 30*time.Millisecond {
+		t.Fatal("Report waited for the slow channel")
+	}
+	n.Wait()
+
+	if got := m.got(); len(got) != 3 {
+		t.Fatalf("got %v, want all three mailed (warnings: %v)", got, logs.All())
+	}
+	if len(other.got()) != 1 {
+		t.Fatal("the other channel was held back by the slow email")
+	}
+}
+
+func TestNotifierRunsChannelsInParallel(t *testing.T) {
+	m := &slowMailer{delay: 40 * time.Millisecond}
+	e := slowEmail(m, "a@x.vn", "b@x.vn")
+	other := &fakeChannel{name: "zalo"}
+	n, _, _ := newTestNotifier(e, other)
+	n.Report(context.Background(), "k", true, "hỏng")
+	time.Sleep(15 * time.Millisecond)
+	if len(other.got()) != 1 {
+		t.Fatal("zalo waited for email to finish")
+	}
+	n.Wait()
+}
+
+func TestNotifierKeepsOrderOnAChannelWithItsOwnBudget(t *testing.T) {
+	m := &slowMailer{delay: 40 * time.Millisecond}
+	e := slowEmail(m, "a@x.vn")
+	n, c, _ := newTestNotifier(e)
+	n.Report(context.Background(), "k", true, "hỏng")
+	c.advance(5 * time.Second)
+	n.Report(context.Background(), "k", false, "ổn")
+	c.advance(61 * time.Second)
+	n.Report(context.Background(), "k", false, "ổn")
+	n.Wait()
+	m.mu.Lock()
+	got := append([]string(nil), m.bodies...)
+	m.mu.Unlock()
+	if len(got) != 2 || got[0] != "hỏng" || got[1] != "ổn" {
+		t.Fatalf("got %v, want hỏng then ổn", got)
+	}
+}
