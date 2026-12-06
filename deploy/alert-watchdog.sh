@@ -10,6 +10,8 @@ set -u
 DOCKER=${DOCKER:-docker}
 CURL=${CURL:-curl}
 CONTAINER=${CONTAINER:-elc-go}
+PG_CONTAINER=${PG_CONTAINER:-elc-postgres}
+PG_WAIT=${PG_WAIT:-5} # seconds to wait for the database before using only ALERT_ZALO_CHAT_IDS
 GRACE=${GRACE:-60}
 ENV_FILE=${ENV_FILE:-/var/www/elc-go/.env}
 STATE_FILE=${STATE_FILE:-/var/lib/elc-alert-watchdog/state}
@@ -40,22 +42,50 @@ fi
 
 log() { printf '%s watchdog: %s\n' "$(date -u '+%FT%TZ')" "$1" >&2; }
 
-# send_zalo TEXT: one message per chat id. The token goes to curl on stdin, not in its arguments.
+# db_chat_ids prints the chat ids linked in the database by active admins, one per line. When Go is
+# dead only this script can send, so it asks Postgres itself. Any failure (no container, no table
+# yet, slow answer) prints nothing and one short log line; the error text is never logged.
+# No `timeout` command (macOS has none): the query runs in the background and is killed after PG_WAIT.
+db_chat_ids() {
+  local sql="SELECT r.chat_id FROM zalo_recipients r JOIN users u ON u.id = r.user_id WHERE u.status = 'active' AND u.role IN ('admin','super_admin')"
+  local tmp pid killer rc
+  tmp=$(mktemp)
+  "$DOCKER" exec "$PG_CONTAINER" sh -c 'PGCONNECT_TIMEOUT=3 PGOPTIONS="-c statement_timeout=4000" psql -tA -U "${POSTGRES_USER:-elc}" -d "${POSTGRES_DB:-elc}" -c "$1"' sh "$sql" >"$tmp" 2>/dev/null &
+  pid=$!
+  { sleep "$PG_WAIT"; kill "$pid" 2>/dev/null; } >/dev/null 2>&1 &
+  killer=$!
+  wait "$pid" 2>/dev/null
+  rc=$?
+  kill "$killer" 2>/dev/null
+  wait "$killer" 2>/dev/null
+  if [ "$rc" -eq 0 ]; then cat "$tmp"; else log "zalo: cannot read linked recipients, using ALERT_ZALO_CHAT_IDS only"; fi
+  rm -f "$tmp"
+}
+
+# send_zalo TEXT: one message per chat id (env list plus database list, no repeats). The token goes
+# to curl on stdin, not in its arguments. An id with characters outside [A-Za-z0-9_.-] is dropped,
+# so nothing can be injected into the JSON body.
 send_zalo() {
-  if [ -z "${ZALO_BOT_TOKEN:-}" ] || [ -z "${ALERT_ZALO_CHAT_IDS:-}" ]; then
+  if [ -z "${ZALO_BOT_TOKEN:-}" ]; then
     log "zalo: not configured"
     return 0
   fi
-  local id
-  local IFS=,
-  for id in $ALERT_ZALO_CHAT_IDS; do
+  local id seen=$'\n' all
+  all=$(printf '%s\n' "${ALERT_ZALO_CHAT_IDS:-}" | tr ',' '\n'; db_chat_ids)
+  while IFS= read -r id; do
     id=${id// /}
+    id=${id%$'\r'}
     [ -n "$id" ] || continue
+    case $id in *[!A-Za-z0-9_.-]*) log "zalo: a chat id was dropped"; continue ;; esac
+    case $seen in *$'\n'"$id"$'\n'*) continue ;; esac
+    seen=$seen$id$'\n'
     printf 'url = "%s/bot%s/sendMessage"\n' "$ZALO_API" "$ZALO_BOT_TOKEN" |
       "$CURL" -sS -f -m 10 -K - -X POST -H 'Content-Type: application/json' \
         -d "{\"chat_id\":\"$id\",\"text\":\"$1\"}" -o /dev/null ||
       log "zalo: a send failed"
-  done
+  done <<<"$all"
+  [ "$seen" = $'\n' ] && log "zalo: no chat ids"
+  return 0
 }
 
 # admin_emails prints the addresses ADMIN_EMAILS gives the admin or super_admin role.
