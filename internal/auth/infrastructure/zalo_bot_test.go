@@ -41,3 +41,22 @@ func TestZaloBotAdapterErrorNeverContainsTheToken(t *testing.T) {
 		}
 	}
 }
+
+// A Zalo failure is told apart from a database failure by its type, so the HTTP layer can answer
+// "Zalo is the problem" without echoing database text.
+func TestZaloBotAdapterMarksZaloFailuresAndKeepsTheQuotaMessage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"description":"quota exceeded"}`))
+	}))
+	defer srv.Close()
+	bot := NewZaloBot(zalobot.New(srv.URL, adapterToken, srv.Client()))
+	_, err1 := bot.GetUpdates(context.Background(), 1)
+	err2 := bot.SendMessage(context.Background(), "c", "x")
+	for _, err := range []error{err1, err2} {
+		var zerr *domain.ZaloAPIError
+		if !errors.As(err, &zerr) || !strings.Contains(err.Error(), "hạn mức") || strings.Contains(err.Error(), adapterToken) {
+			t.Errorf("got %v, want a ZaloAPIError naming the quota, without the token", err)
+		}
+	}
+}

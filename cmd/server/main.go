@@ -17,6 +17,7 @@ import (
 	adsconversioninfra "github.com/trvux/elc-go/internal/adsconversion/infrastructure"
 	attributeinfra "github.com/trvux/elc-go/internal/attribute/infrastructure"
 	attributepresentation "github.com/trvux/elc-go/internal/attribute/presentation"
+	authapplication "github.com/trvux/elc-go/internal/auth/application"
 	authdomain "github.com/trvux/elc-go/internal/auth/domain"
 	authinfra "github.com/trvux/elc-go/internal/auth/infrastructure"
 	authpresentation "github.com/trvux/elc-go/internal/auth/presentation"
@@ -48,6 +49,7 @@ import (
 	"github.com/trvux/elc-go/internal/platform/db"
 	"github.com/trvux/elc-go/internal/platform/httpserver"
 	"github.com/trvux/elc-go/internal/platform/logger"
+	"github.com/trvux/elc-go/internal/platform/zalobot"
 	productInfra "github.com/trvux/elc-go/internal/product/infrastructure"
 	productPresentation "github.com/trvux/elc-go/internal/product/presentation"
 	projecttypeinfra "github.com/trvux/elc-go/internal/project-type/infrastructure"
@@ -183,6 +185,16 @@ func main() {
 		accessTokenTTL, env == "production",
 	)
 	authpresentation.RegisterRoutes(router, authHandler, tokenIssuer)
+
+	// Admins link their own Zalo to the alert bot. Without ZALO_BOT_TOKEN the routes answer 503
+	// and alerts still go out by email. The client has no Timeout on purpose: getUpdates waits
+	// several seconds, and each call is bounded by its context instead.
+	var zaloLinks authpresentation.ZaloLinks // stays a nil interface when Zalo is off
+	if zaloToken := strings.TrimSpace(os.Getenv("ZALO_BOT_TOKEN")); zaloToken != "" {
+		zaloBot := authinfra.NewZaloBot(zalobot.New(alert.ZaloAPIBase, zaloToken, &http.Client{}))
+		zaloLinks = authapplication.NewZaloLinkService(zaloBot, zaloLinkRepo, log)
+	}
+	authpresentation.RegisterZaloRoutes(router, authpresentation.NewZaloHandler(zaloLinks, os.Getenv("ZALO_BOT_USERNAME")), tokenIssuer)
 
 	contactRepo := contactinfra.NewPostgresContactRepository(pool)
 	contactHandler := contactpresentation.NewContactHandler(contactRepo)
