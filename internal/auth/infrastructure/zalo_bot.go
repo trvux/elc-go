@@ -14,6 +14,9 @@ type ZaloBot struct{ c *zalobot.Client }
 
 var _ domain.ZaloBot = (*ZaloBot)(nil)
 
+// NewZaloBot wraps c. Poll asks getUpdates to wait a few seconds, so the http.Client inside c
+// must not time out sooner (alert's 10-second client would): use one with no Timeout and let the
+// context bound each call.
 func NewZaloBot(c *zalobot.Client) *ZaloBot { return &ZaloBot{c: c} }
 
 func (b *ZaloBot) GetUpdates(ctx context.Context, timeoutSec int) ([]domain.ZaloUpdate, error) {
