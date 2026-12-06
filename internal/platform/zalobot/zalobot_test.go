@@ -141,3 +141,13 @@ func TestMaskKeepsTheLastFourCharacters(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestGetUpdatesWithNullOrEmptyResultMeansNoUpdates(t *testing.T) {
+	for _, body := range []string{`{"ok":true}`, `{"ok":true,"result":null}`, `{"ok":true,"result":[]}`, `{"ok":true,"result":{}}`} {
+		srv, _ := serve(t, 200, body)
+		ups, err := New(srv.URL, testToken, srv.Client()).GetUpdates(context.Background(), 1)
+		if len(ups) != 0 || (err != nil && !errors.Is(err, ErrNoUpdates)) {
+			t.Errorf("%s: got %+v, %v; want nothing, and no failure", body, ups, err)
+		}
+	}
+}

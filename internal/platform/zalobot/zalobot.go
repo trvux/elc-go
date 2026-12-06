@@ -23,7 +23,8 @@ const textLimit = 2000
 // That is the normal end of a poll, not a failure.
 var ErrNoUpdates = errors.New("zalo: không có tin mới")
 
-// Update is a text-bearing event of getUpdates, cut down to what the app reads.
+// Update is one event of getUpdates, cut down to what the app reads. GetUpdates does not filter
+// by kind: for an event that is not a text message Text is empty, so callers check Event or Text.
 type Update struct {
 	Event      string
 	ChatID     string
@@ -31,6 +32,7 @@ type Update struct {
 	Text       string
 }
 
+// Client calls the Zalo Bot API with one bot token. It is safe for concurrent use.
 type Client struct {
 	api, token string
 	http       *http.Client
@@ -51,7 +53,11 @@ func (c *Client) SendMessage(ctx context.Context, chatID, text string) error {
 }
 
 // GetUpdates waits up to timeoutSec seconds for events. It works only while no webhook is set.
-// ErrNoUpdates means the wait ended with nothing new.
+// ErrNoUpdates means the wait ended with nothing new (a 408, or an ok answer with no event).
+//
+// The http.Client given to New must allow longer than timeoutSec (its Timeout cuts the wait
+// short otherwise; the alert channel's client has 10 seconds). Prefer a client with no Timeout
+// and bound each call with ctx.
 func (c *Client) GetUpdates(ctx context.Context, timeoutSec int) ([]Update, error) {
 	result, err := c.call(ctx, "getUpdates", map[string]string{"timeout": strconv.Itoa(timeoutSec)})
 	if err != nil {
@@ -59,6 +65,9 @@ func (c *Client) GetUpdates(ctx context.Context, timeoutSec int) ([]Update, erro
 	}
 	// Zalo documents the result as a webhook body: one event. A list is accepted too.
 	var events []rawEvent
+	if s := strings.TrimSpace(string(result)); s == "" || s == "null" {
+		return nil, ErrNoUpdates
+	}
 	if len(result) > 0 && result[0] == '[' {
 		if json.Unmarshal(result, &events) != nil {
 			return nil, errors.New("zalo: getUpdates trả dữ liệu lạ")
@@ -72,12 +81,18 @@ func (c *Client) GetUpdates(ctx context.Context, timeoutSec int) ([]Update, erro
 	}
 	ups := make([]Update, 0, len(events))
 	for _, e := range events {
+		if e.EventName == "" && e.Message.Chat.ID == "" && e.Message.Text == "" {
+			continue // an empty object is not an event
+		}
 		ups = append(ups, Update{
 			Event:      e.EventName,
 			ChatID:     e.Message.Chat.ID,
 			SenderName: e.Message.From.DisplayName,
 			Text:       e.Message.Text,
 		})
+	}
+	if len(ups) == 0 {
+		return nil, ErrNoUpdates
 	}
 	return ups, nil
 }
@@ -103,12 +118,12 @@ func (c *Client) call(ctx context.Context, method string, in map[string]string) 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.api+"/bot"+c.token+"/"+method, bytes.NewReader(payload))
 	if err != nil {
-		return nil, Scrub(err)
+		return nil, scrub(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, Scrub(err)
+		return nil, scrub(err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -157,8 +172,8 @@ func apiError(code int, description string) error {
 	return fmt.Errorf("zalo trả lỗi %d: %s", code, description)
 }
 
-// Scrub drops the URL from a network error: the URL carries the bot token.
-func Scrub(err error) error {
+// scrub drops the URL from a network error: the URL carries the bot token.
+func scrub(err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {
 		return fmt.Errorf("zalo request %s: %w", urlErr.Op, urlErr.Err)
