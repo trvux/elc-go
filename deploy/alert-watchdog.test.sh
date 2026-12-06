@@ -19,6 +19,7 @@ case $1 in
     while IFS= read -r line; do
       case $line in sleep\ *) sleep "${line#sleep }" ;; *) echo "$line" ;; esac
     done <"$FAKE_EVENTS"
+    echo $$ >"$FAKE_PIDFILE"
     exec sleep "${FAKE_HOLD:-30}"
     ;;
 esac
@@ -32,7 +33,7 @@ chmod +x "$work/docker" "$work/curl"
 # run SECONDS: runs the watchdog for that long, then stops it. Sets $out (its stderr) and $code.
 run() {
   : >"$work/curl.log"
-  FAKE_EVENTS="$work/events" FAKE_CURL_LOG="$work/curl.log" DOCKER="$work/docker" CURL="$work/curl" \
+  FAKE_PIDFILE="$work/pid" LOST_BACKOFF=0 LOST_FILE="$work/lost" FAKE_EVENTS="$work/events" FAKE_CURL_LOG="$work/curl.log" DOCKER="$work/docker" CURL="$work/curl" \
     GRACE=2 ENV_FILE=/nonexistent STATE_FILE="$work/state" \
     ZALO_BOT_TOKEN=$TOKEN ALERT_ZALO_CHAT_IDS="chat-a" ADMIN_EMAILS="boss@x.vn:super_admin,staff@x.vn:user" \
     SMTP_HOST=smtp.test SMTP_PORT=587 SMTP_USERNAME=u SMTP_PASSWORD=$PASSWORD SMTP_FROM=no-reply@x.vn \
@@ -48,7 +49,8 @@ run() {
     code=$?
   fi
   out=$(cat "$work/err")
-  pkill -f "sleep ${FAKE_HOLD:-30}" 2>/dev/null
+  [ -r "$work/pid" ] && kill "$(cat "$work/pid")" 2>/dev/null
+  rm -f "$work/pid"
   true
 }
 
@@ -85,7 +87,7 @@ run 6
 check "healthy after the alert sends one recovery (two messages in all)" "$(is "$(zalo) $(mail)" "2 2")"
 check "recovery clears the state" "$(is "$(cat "$work/state")" ok)"
 
-rm -f "$work/state"
+rm -f "$work/state" "$work/lost"
 events "health_status: unhealthy"
 FAKE_HOLD=1 run 5
 check "the events stream ending sends a lost-watch alert and exits with an error" "$(is "$code" 1)"
@@ -109,6 +111,22 @@ echo alerted >"$work/state"
 events "sleep 1"
 FAKE_INSPECT="running unhealthy" run 5
 check "restarting while still unhealthy after an alert does not alert again" "$(is "$(zalo)$(mail)" "00")"
+
+# Docker down: the stream ends at once and systemd restarts us. The second start must stay quiet.
+rm -f "$work/state" "$work/lost"
+events "sleep 0"
+FAKE_HOLD=1 FAKE_INSPECT="" run 3
+first=$(zalo)
+FAKE_HOLD=1 run 3
+check "a second start while the stream is still lost sends nothing more" "$(is "$(zalo)" 0)"
+check "the first start did tell once" "$(is "$first" 1)"
+
+# A password with shell characters must not break or run anything.
+rm -f "$work/state"
+printf 'SMTP_PASSWORD=ab$cd;(`x`)\nZALO_BOT_TOKEN="%s"\n' "$TOKEN" >"$work/env"
+events "health_status: unhealthy"
+ENV_FILE="$work/env" run 4
+check "an .env with shell characters is read as text and still alerts" "$(is "$(zalo)" 1)"
 
 echo
 echo "$pass passed, $fail failed"

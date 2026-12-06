@@ -1,6 +1,7 @@
 [Unit]
 Description=ELC alert watchdog (tells people when the elc-go container stops answering)
-After=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
 Requires=docker.service
 
 [Service]

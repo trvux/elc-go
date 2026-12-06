@@ -14,12 +14,25 @@ GRACE=${GRACE:-60}
 ENV_FILE=${ENV_FILE:-/var/www/elc-go/.env}
 STATE_FILE=${STATE_FILE:-/var/lib/elc-alert-watchdog/state}
 ZALO_API=${ZALO_API:-https://bot-api.zaloplatforms.com}
+LOST_BACKOFF=${LOST_BACKOFF:-60} # seconds to wait before exiting when the event stream ends
+LOST_FILE=${LOST_FILE:-$STATE_FILE.lost}
 
+# Read only the keys we need from .env, as plain text: the file is never run as shell, so a
+# password with $ ( ; or a backtick cannot break or hijack this script.
 if [ -r "$ENV_FILE" ]; then
-  set -a
-  # shellcheck disable=SC1090
-  . "$ENV_FILE"
-  set +a
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in
+      ZALO_BOT_TOKEN=* | ALERT_ZALO_CHAT_IDS=* | ADMIN_EMAILS=* | SMTP_HOST=* | SMTP_PORT=* | SMTP_USERNAME=* | SMTP_PASSWORD=* | SMTP_FROM=*)
+        key=${line%%=*}
+        value=${line#*=}
+        case $value in
+          \"*\") value=${value#\"}; value=${value%\"} ;;
+          \'*\') value=${value#\'}; value=${value%\'} ;;
+        esac
+        export "$key=$value"
+        ;;
+    esac
+  done <"$ENV_FILE"
 fi
 
 log() { printf '%s watchdog: %s\n' "$(date -u '+%FT%TZ')" "$1" >&2; }
@@ -36,7 +49,7 @@ send_zalo() {
     id=${id// /}
     [ -n "$id" ] || continue
     printf 'url = "%s/bot%s/sendMessage"\n' "$ZALO_API" "$ZALO_BOT_TOKEN" |
-      "$CURL" -sS -m 10 -K - -X POST -H 'Content-Type: application/json' \
+      "$CURL" -sS -f -m 10 -K - -X POST -H 'Content-Type: application/json' \
         -d "{\"chat_id\":\"$id\",\"text\":\"$1\"}" -o /dev/null ||
       log "zalo: a send failed"
   done
@@ -63,7 +76,7 @@ send_mail() {
     log "mail: SMTP_HOST not set"
     return 0
   fi
-  local scheme=smtp port=${SMTP_PORT:-587} from=${SMTP_FROM:-no-reply@localhost} to file subject
+  local scheme=smtp port=${SMTP_PORT:-587} from=${SMTP_FROM:-no-reply@localhost} to file subject cred
   [ "$port" = 465 ] && scheme=smtps
   subject="=?UTF-8?B?$(printf '%s' '[ELC] Cảnh báo hệ thống' | base64 | tr -d '\n')?="
   file=$(mktemp)
@@ -73,10 +86,15 @@ send_mail() {
       printf 'From: %s\r\nTo: %s\r\nSubject: %s\r\n' "$from" "$to" "$subject"
       printf 'Date: %s\r\nMessage-ID: <%s.%s@elc-alert-watchdog>\r\n' "$(date -u '+%a, %d %b %Y %H:%M:%S +0000')" "$$" "$RANDOM"
       printf 'MIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n'
-      printf '%s\n' "$1" | base64
+      printf '%s\n' "$1" | base64 | awk '{printf "%s\r\n", $0}'
     } >"$file"
     {
-      [ -n "${SMTP_USERNAME:-}" ] && printf 'user = "%s:%s"\n' "$SMTP_USERNAME" "${SMTP_PASSWORD:-}"
+      if [ -n "${SMTP_USERNAME:-}" ]; then
+        cred="$SMTP_USERNAME:${SMTP_PASSWORD:-}"
+        cred=${cred//\\/\\\\}
+        cred=${cred//\"/\\\"}
+        printf 'user = "%s"\n' "$cred"
+      fi
       printf 'url = "%s://%s:%s"\n' "$scheme" "$SMTP_HOST" "$port"
     } | "$CURL" -sS -m 20 -K - --ssl-reqd --mail-from "$from" --mail-rcpt "$to" -T "$file" ||
       log "mail: a send failed"
@@ -103,7 +121,7 @@ save() {
 
 # Open the event stream first, then look at the state now, so nothing falls between the two.
 exec 3< <("$DOCKER" events --filter "container=$CONTAINER" --filter event=health_status \
-  --filter event=die --filter event=start --filter event=stop --filter event=kill --filter event=oom \
+  --filter event=die --filter event=start --filter event=stop \
   --format '{{.Action}}' 2>&1)
 
 bad=0
@@ -146,11 +164,18 @@ while true; do
     continue
   fi
   if [ "$rc" -ne 0 ]; then # the event stream ended: nobody is watching any more
-    notify "$TEXT_LOST"
+    # Tell once per outage, not once per restart: with Docker down systemd restarts us every few seconds.
+    if [ ! -e "$LOST_FILE" ]; then
+      notify "$TEXT_LOST"
+      mkdir -p "$(dirname "$LOST_FILE")" 2>/dev/null
+      : >"$LOST_FILE" 2>/dev/null
+    fi
+    sleep "$LOST_BACKOFF"
     exit 1
   fi
+  rm -f "$LOST_FILE" # we are reading events again, so the next loss is news
   case $line in
-    "health_status: unhealthy" | die | stop | kill | oom) become_bad ;;
+    "health_status: unhealthy" | die | stop) become_bad ;;
     "health_status: healthy") become_good ;;
   esac
 done
