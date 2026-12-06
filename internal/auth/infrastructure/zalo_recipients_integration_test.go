@@ -7,8 +7,11 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/trvux/elc-go/internal/auth/domain"
 )
 
 // zaloPool refuses to run unless the database is named *_test AND ZALO_TEST_DESTRUCTIVE=1 is
@@ -99,5 +102,72 @@ func TestZaloDownMigrationRuns(t *testing.T) {
 	}
 	if left != 0 {
 		t.Errorf("%d zalo tables left after down", left)
+	}
+}
+
+func TestZaloRepositoryLinkRules(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	repo := NewPostgresZaloLinkRepository(pool)
+	now := time.Now()
+	a, b := mustSeedUserID(ctx, t, pool), mustSeedUserID(ctx, t, pool)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM zalo_recipients WHERE chat_id LIKE 'zz-%'`) })
+
+	// a good code links, and the second delivery of the same message is "already", not a second link
+	if err := repo.ReplaceCode(ctx, a, "zz-h-a1", now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := repo.Link(ctx, "zz-h-a1", "zz-chat-a", "An", now)
+	if err != nil || res.Outcome != domain.ZaloLinkedNow || res.AccountName == "" {
+		t.Fatalf("first link: %+v, %v", res, err)
+	}
+	if res, _ = repo.Link(ctx, "zz-h-a1", "zz-chat-a", "An", now); res.Outcome != domain.ZaloAlreadyLinked {
+		t.Errorf("second delivery: %+v", res)
+	}
+	// someone else sending a used code gets nothing
+	if res, _ = repo.Link(ctx, "zz-h-a1", "zz-chat-other", "X", now); res.Outcome != domain.ZaloNoMatch {
+		t.Errorf("used code from another chat: %+v", res)
+	}
+	linked, name, err := repo.GetLink(ctx, a)
+	if err != nil || !linked || name != "An" {
+		t.Errorf("GetLink: %v %q %v", linked, name, err)
+	}
+
+	// an expired code links nothing
+	if err := repo.ReplaceCode(ctx, b, "zz-h-b1", now.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ = repo.Link(ctx, "zz-h-b1", "zz-chat-b", "Bình", now); res.Outcome != domain.ZaloNoMatch {
+		t.Errorf("expired: %+v", res)
+	}
+	// a chat that belongs to a, with a good code of b: refused, and a keeps it
+	if err := repo.ReplaceCode(ctx, b, "zz-h-b2", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ = repo.Link(ctx, "zz-h-b2", "zz-chat-a", "Bình", now); res.Outcome != domain.ZaloChatTaken {
+		t.Errorf("taken chat: %+v", res)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM zalo_recipients WHERE user_id = $1 AND chat_id = 'zz-chat-a'`, a); n != 1 {
+		t.Error("a lost its chat")
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM zalo_link_codes WHERE code_hash = 'zz-h-b2' AND used_at IS NOT NULL`); n != 0 {
+		t.Error("a refused code was spent")
+	}
+	// a new code replaces the old ones
+	if err := repo.ReplaceCode(ctx, b, "zz-h-b3", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM zalo_link_codes WHERE user_id = $1`, b); n != 1 {
+		t.Errorf("%d codes for b, want 1", n)
+	}
+	// unlink removes the link and the waiting code
+	if err := repo.Unlink(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Unlink(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, pool, `SELECT (SELECT count(*) FROM zalo_recipients WHERE user_id IN ($1,$2)) + (SELECT count(*) FROM zalo_link_codes WHERE user_id IN ($1,$2))`, a, b); n != 0 {
+		t.Errorf("%d rows left after unlink", n)
 	}
 }
