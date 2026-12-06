@@ -73,8 +73,8 @@ func (h *healthWatch) set(key string, bad bool, still func() bool) {
 				return
 			}
 			k.reported = true
+			h.report(key, true, "") // under the lock, so Close cannot slip in between; report never blocks
 			h.mu.Unlock()
-			h.report(key, true, "")
 		})
 		return
 	}
@@ -89,8 +89,8 @@ func (h *healthWatch) set(key string, bad bool, still func() bool) {
 			return
 		}
 		k.reported = false
-		h.mu.Unlock()
 		h.report(key, false, "")
+		h.mu.Unlock()
 	})
 }
 

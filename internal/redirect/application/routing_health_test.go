@@ -229,3 +229,38 @@ func TestShuttingDownAfterAnAlertDoesNotSendARecovery(t *testing.T) {
 	w.feed.Close()
 	w.quiet(t, KeyNextMissing)
 }
+
+func TestAReadSucceedingAfterCloseReportsNothing(t *testing.T) {
+	w := watch(t)
+	_, _, cancel := w.feed.SubscribeHolding("")
+	defer cancel()
+	w.src.set("/one", errors.New("db down"))
+	for i := 0; i < 4; i++ {
+		w.feed.reload(context.Background())
+		time.Sleep(grace / 2)
+	}
+	w.next(t, KeyGoRead) // down reported
+	w.feed.Close()
+	w.src.set("/one", nil)
+	w.feed.reload(context.Background()) // a read that finishes while Go shuts down
+	w.quiet(t, KeyGoRead)
+}
+
+func TestBadGoodBadFastReportsDownOnlyAfterAFullGrace(t *testing.T) {
+	w := watch(t)
+	if r := w.next(t, KeyNextMissing); !r.down { // nobody listens: reported down
+		t.Fatalf("got %+v, want down", r)
+	}
+	_, _, c := w.feed.SubscribeHolding("") // good (a recovery goes out)
+	c()                                    // bad again at once: a fresh grace must start
+	start := time.Now()
+	for {
+		r := w.next(t, KeyNextMissing)
+		if r.down {
+			break
+		}
+	}
+	if since := time.Since(start); since < grace-grace/4 {
+		t.Fatalf("down reported %v after going bad, before a full grace (%v)", since, grace)
+	}
+}
