@@ -62,16 +62,17 @@ func (t *Tracker) Observe(key string, down bool, at time.Time) Transition {
 
 	if down {
 		st.upSince = time.Time{}
-		if st.active {
+		if st.active && !st.muted {
 			return None
 		}
-		st.active = true
+		// Either a new incident, or one that was kept quiet and is still going: it speaks as
+		// soon as the hour has made room, instead of staying silent however long it lasts.
 		st.opens = recent(st.opens, at)
 		if len(st.opens) >= maxOpensPerHour {
-			st.muted = true
+			st.active, st.muted = true, true
 			return None
 		}
-		st.muted = false
+		st.active, st.muted = true, false
 		st.opens = append(st.opens, at)
 		if len(st.opens) == maxOpensPerHour {
 			return OpenedFlapping

@@ -17,9 +17,11 @@ type fakeChannel struct {
 	name     string
 	err      error
 	block    chan struct{}
+	hang     bool // wait for the ctx to end, as a hung provider would
 	mu       sync.Mutex
 	texts    []string
 	deadline bool
+	ctxErr   error // the ctx's error at the moment the send went through
 }
 
 func (f *fakeChannel) Name() string { return f.name }
@@ -27,10 +29,15 @@ func (f *fakeChannel) Send(ctx context.Context, text string) error {
 	if f.block != nil {
 		<-f.block
 	}
+	if f.hang {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	_, hasDeadline := ctx.Deadline()
 	f.mu.Lock()
 	f.texts = append(f.texts, text)
 	f.deadline = hasDeadline
+	f.ctxErr = ctx.Err()
 	f.mu.Unlock()
 	return f.err
 }
@@ -120,6 +127,47 @@ func TestNotifierDoesNotBlockTheCaller(t *testing.T) {
 	n.Wait()
 }
 
+func TestNotifierSendsInTheOrderReportedEvenWhenTheChannelIsSlow(t *testing.T) {
+	ch := &fakeChannel{name: "zalo", block: make(chan struct{})}
+	n, c, _ := newTestNotifier(ch)
+	n.Report(context.Background(), "k", true, "hỏng")
+	c.advance(5 * time.Second)
+	n.Report(context.Background(), "k", false, "ổn")
+	c.advance(61 * time.Second)
+	n.Report(context.Background(), "k", false, "ổn")
+	close(ch.block) // both are queued behind a channel that has not answered yet
+	n.Wait()
+	if got := ch.got(); len(got) != 2 || got[0] != "hỏng" || got[1] != "ổn" {
+		t.Fatalf("got %v, want hỏng then ổn", got)
+	}
+}
+
+func TestNotifierGivesUpOnASendThatTakesTooLong(t *testing.T) {
+	hung := &fakeChannel{name: "zalo", hang: true}
+	n, _, logs := newTestNotifier(hung)
+	n.timeout = 30 * time.Millisecond
+	n.Report(context.Background(), "k", true, "hỏng")
+	n.Wait()
+	if logs.Len() != 1 {
+		t.Fatalf("want one warning for the send that timed out, got %v", logs.All())
+	}
+}
+
+func TestNotifierSurvivesAChannelThatPanics(t *testing.T) {
+	good := &fakeChannel{name: "email"}
+	n, _, _ := newTestNotifier(panicChannel{}, good)
+	n.Report(context.Background(), "k", true, "hỏng")
+	n.Wait()
+	if len(good.got()) != 1 {
+		t.Fatal("the other channel was not served")
+	}
+}
+
+type panicChannel struct{}
+
+func (panicChannel) Name() string                       { return "boom" }
+func (panicChannel) Send(context.Context, string) error { panic("provider bug") }
+
 func TestNotifierBoundsEverySendAndKeepsGoingAfterTheCallerCancels(t *testing.T) {
 	ch := &fakeChannel{name: "zalo", block: make(chan struct{})}
 	n, _, _ := newTestNotifier(ch)
@@ -133,19 +181,21 @@ func TestNotifierBoundsEverySendAndKeepsGoingAfterTheCallerCancels(t *testing.T)
 	if len(ch.texts) != 1 || !ch.deadline {
 		t.Fatalf("sent %v, with a deadline: %v", ch.texts, ch.deadline)
 	}
+	if ch.ctxErr != nil {
+		t.Fatalf("the send saw a cancelled context: %v", ch.ctxErr)
+	}
 }
 
 func TestNotifierAddsAFlappingNoteOnTheThirdOpenInAnHour(t *testing.T) {
 	ch := &fakeChannel{name: "zalo"}
 	n, c, _ := newTestNotifier(ch)
-	for i := range 4 {
+	for range 4 {
 		n.Report(context.Background(), "k", true, "hỏng")
 		c.advance(10 * time.Second)
 		n.Report(context.Background(), "k", false, "ổn")
 		c.advance(61 * time.Second)
 		n.Report(context.Background(), "k", false, "ổn")
 		c.advance(10 * time.Second)
-		_ = i
 	}
 	n.Wait()
 	got := ch.got()

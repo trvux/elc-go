@@ -74,3 +74,19 @@ func TestTrackerOpensAtMostThreeTimesPerHour(t *testing.T) {
 	// An hour after the first one, there is room again.
 	cycle(4300, Opened, Resolved)
 }
+
+func TestTrackerAnnouncesAMutedIncidentAgainWhenItGoesOnPastTheHour(t *testing.T) {
+	tr := NewTracker(60 * time.Second)
+	for _, from := range []int{0, 600, 1200} {
+		tr.Observe("k", true, at(from))
+		tr.Observe("k", false, at(from+10))
+		tr.Observe("k", false, at(from+80))
+	}
+	expect(t, tr.Observe("k", true, at(1800)), None, "fourth open of the hour is muted")
+	expect(t, tr.Observe("k", true, at(3000)), None, "still muted inside the hour")
+	// An hour after the first open there is room again, and the outage is still going. It is the
+	// third open inside an hour (600, 1200, 3601), so it carries the flapping note.
+	expect(t, tr.Observe("k", true, at(3601)), OpenedFlapping, "announced again")
+	expect(t, tr.Observe("k", false, at(3700)), None, "up, not settled")
+	expect(t, tr.Observe("k", false, at(3761)), Resolved, "its recovery is announced too")
+}

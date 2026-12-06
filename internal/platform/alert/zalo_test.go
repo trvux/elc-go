@@ -150,3 +150,11 @@ func TestZaloRecipientsErrorIsReturnedAndNothingIsSent(t *testing.T) {
 		t.Fatalf("sent %d requests without recipients", n)
 	}
 }
+
+func TestZaloWithNoRecipientsSaysSoInsteadOfSilentlyDoingNothing(t *testing.T) {
+	f := newFakeZalo(t, nil)
+	err := NewZaloBot(f.srv.URL, testToken, fixed(), f.srv.Client()).Send(context.Background(), "x")
+	if err == nil || !strings.Contains(err.Error(), "không có người nhận") {
+		t.Fatalf("got %v, want an error that says there is nobody to send to", err)
+	}
+}

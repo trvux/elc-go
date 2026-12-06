@@ -41,6 +41,10 @@ func (z *zaloBot) Send(ctx context.Context, text string) error {
 	if err != nil {
 		return fmt.Errorf("zalo recipients: %w", err)
 	}
+	if len(ids) == 0 {
+		// Saying nothing here would hide that the alert reached nobody on this channel.
+		return errors.New("zalo: không có người nhận")
+	}
 	text = clip(text)
 	var failed []error
 	for _, id := range ids {
