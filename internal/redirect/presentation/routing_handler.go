@@ -23,8 +23,10 @@ func RegisterRoutingRoutes(r chi.Router, feed *application.RoutingFeed, heartbea
 // comment line every heartbeat.
 func routingStream(feed *application.RoutingFeed, heartbeat, writeTimeout time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tables, cancel := feed.Subscribe()
+		// have is the table version the web app holds; anything else counts as "unknown".
+		tables, held, cancel := feed.SubscribeHolding(r.URL.Query().Get("have"))
 		defer cancel()
+		sent := "" // the last version written; the next heartbeat that goes through says it arrived
 
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-store")
@@ -56,6 +58,9 @@ func routingStream(feed *application.RoutingFeed, heartbeat, writeTimeout time.D
 				if !send(": ping\n\n") {
 					return
 				}
+				if sent != "" {
+					held(sent)
+				}
 			case table, open := <-tables:
 				if !open {
 					return
@@ -64,6 +69,7 @@ func routingStream(feed *application.RoutingFeed, heartbeat, writeTimeout time.D
 				if err != nil || !send(fmt.Sprintf("event: table\ndata: %s\n\n", data)) {
 					return
 				}
+				sent = table.Version
 			}
 		}
 	}
