@@ -1,0 +1,18 @@
+[Unit]
+Description=ELC alert watchdog (tells people when the elc-go container stops answering)
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/var/www/elc-go/deploy/alert-watchdog.sh
+Restart=always
+RestartSec=5
+# Keeps the "already alerted" mark in /var/lib/elc-alert-watchdog, so a restart does not alert twice.
+StateDirectory=elc-alert-watchdog
+PrivateTmp=true
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
