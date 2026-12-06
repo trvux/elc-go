@@ -72,12 +72,18 @@ Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; m
 308 trả `Cache-Control: public, max-age=300`: redirect sai sống tối đa 5 phút. 410 trả `no-store` như nay. 404 không được cache dài.
 
 ## Cảnh báo: email và Zalo
+Mã: `internal/platform/alert` (Tracker, Notifier, kênh Zalo và Email), `internal/redirect/application/routing_health.go`, `deploy/alert-watchdog.sh`. Kế hoạch và quyết định: `plans/routing/12-ke-hoach-1.10.md`.
+
 | Việc | Cách |
 |---|---|
-| Sự cố cần báo | bảng bị từ chối; Next mất kết nối hoặc giữ bảng cũ quá 1 phút; Go không trả lời |
-| Ai gửi | Go gửi khi Go còn sống (email dùng SMTP sẵn có). Go chết thì một kiểm tra riêng trên server gửi |
-| Zalo | Zalo Bot API `sendMessage` ([tài liệu](https://bot.zapps.me/docs/apis/sendMessage/)): cần tạo bot, token, `chat_id` (lấy bằng cách nhắn cho bot) |
-| Chống spam | báo khi bắt đầu hỏng và khi hồi phục, không lặp. Zalo có hạn mức tin hằng tháng, tài liệu đã đọc không ghi con số |
+| Sự cố cần báo | ba loại, mỗi loại phải kéo dài **liền 60 giây** mới báo: `routing.next_missing` (không web nào nghe stream), `routing.next_stale` (có web giữ bảng cũ hơn bảng hiện tại), `routing.go_read` (Go không đọc được bảng từ database); và Go chết (xem dưới) |
+| Cách Go biết | theo sự kiện, không ticker: mỗi điều kiện có một `time.AfterFunc` 60 giây, huỷ khi điều kiện hết. Web nối `/routing-stream?have=<version>` (12 ký tự hex; chuỗi khác coi như không biết). "Đang giữ" nghĩa là Go đã gửi bảng `v` và nhịp tim sau đó (10 giây) ghi thành công. Web từ chối một bảng sẽ ngắt kết nối và nối lại với bản cũ, nên cũng bị báo là `next_stale` |
+| Ai gửi | Go khi còn sống, qua Zalo và email (SMTP sẵn có). Go chết thì `deploy/alert-watchdog.sh` trên máy chủ, nghe `docker events` của container `elc-go`, báo sau 60 giây không `healthy` |
+| Người nhận | Zalo: các `chat_id` trong secret `ALERT_ZALO_CHAT_IDS` (token: `ZALO_BOT_TOKEN`). Email: mọi tài khoản `admin` và `super_admin` trong `ADMIN_EMAILS`. Kênh thiếu cấu hình bị tắt, Go ghi một dòng cảnh báo lúc khởi động |
+| Zalo | Zalo Bot API `sendMessage` ([tài liệu](https://bot.zapps.me/docs/apis/sendMessage/)): `chat_id`, `text` 1 đến 2000 ký tự. Gói miễn phí: 3.000 tin mỗi tháng, 50 người mỗi bot (đọc 2026-12-06) |
+| Chống spam | một tin khi hỏng, một tin khi hồi phục (sau khi ổn định 60 giây). Cùng một sự cố không báo lại. Chập chờn: tối đa 3 lần mở sự cố mỗi giờ cho mỗi loại, lần thứ ba kèm câu giải thích, các lần sau im cho tới khi hết giờ. Go khởi động lại giữa sự cố thì báo lại một lần, kèm câu "Go vừa khởi động lại" |
+| Tắt Go khi deploy | không phải sự cố: Go huỷ các hẹn giờ đang chờ khi tắt; watchdog không báo nếu `die`, `start`, `healthy` xảy ra trong 60 giây |
+| Gửi lỗi | mỗi kênh gửi song song, tối đa 10 giây, một kênh lỗi không chặn kênh kia; lỗi chỉ ghi log, không chứa token hay chat_id đầy đủ |
 
 ## Kiểm soát
 | Công cụ | Nội dung |
@@ -86,7 +92,7 @@ Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; m
 | Ô "kiểm URL" | gõ đường dẫn, trả kết quả và **lý do** (luật nào, dòng nào) |
 | Header `x-elc-route` | quyết định và phiên bản, để xem bằng curl |
 | Log, bộ đếm | số 308, 410; đường dẫn 410 nhiều nhất |
-| Cảnh báo | bảng cũ quá 1 phút, bảng bị từ chối (cùng elc-go#9) |
+| Cảnh báo | bảng cũ quá 1 phút, bảng bị từ chối (qua `next_stale`), Go chết (xem mục Cảnh báo) |
 | Lịch sử, khôi phục redirect | ai đổi gì, quay lại bản trước. Làm sau cùng |
 | Nháp rồi mới đưa lên (kiểu Vercel) | có, làm cùng lịch sử |
 
