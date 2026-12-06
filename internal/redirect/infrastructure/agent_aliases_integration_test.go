@@ -22,9 +22,14 @@ var agentAliases = []struct{ from, to string }{
 	{"/privacy", "/chinh-sach-thu-thap-va-xu-ly-du-lieu-ca-nhan"},
 }
 
-// aliasPool refuses a database that is not named *_test: the slug test renames a page.
+// aliasPool refuses to run unless the database is named *_test AND ALIAS_TEST_DESTRUCTIVE=1 is set:
+// these tests delete and rename pages, so a restored copy of production that happens to end in
+// _test must not be enough.
 func aliasPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+	if os.Getenv("ALIAS_TEST_DESTRUCTIVE") != "1" {
+		t.Skip("set ALIAS_TEST_DESTRUCTIVE=1 (and use a throwaway *_test database): this test deletes and renames pages")
+	}
 	pool := routingPool(t)
 	var name string
 	if err := pool.QueryRow(context.Background(), `SELECT current_database()`).Scan(&name); err != nil {
