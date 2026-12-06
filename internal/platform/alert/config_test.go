@@ -1,6 +1,7 @@
 package alert
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -48,8 +49,16 @@ func TestNoSMTPMeansEmailChannelIsSkipped(t *testing.T) {
 	}
 }
 
-func TestChatIDsWithoutTokenOrTokenWithoutChatIDsSkipZalo(t *testing.T) {
-	n := Build(Config{ZaloToken: "T"}, nil, zap.NewNop())
+func TestATokenWithNoStaticIdsStillTurnsTheZaloChannelOn(t *testing.T) {
+	dynamic := func(context.Context) ([]string, error) { return []string{"linked"}, nil }
+	n := Build(Config{ZaloToken: "T", ZaloLinked: dynamic}, nil, zap.NewNop())
+	if got := n.channelNames(); !slices.Equal(got, []string{"zalo"}) {
+		t.Fatalf("channels %v, want zalo", got)
+	}
+}
+
+func TestStaticIdsWithoutATokenSkipZalo(t *testing.T) {
+	n := Build(Config{ZaloChatIDs: []string{"a"}}, nil, zap.NewNop())
 	if len(n.channelNames()) != 0 {
 		t.Fatalf("channels %v, want none", n.channelNames())
 	}

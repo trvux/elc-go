@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const testToken = "SECRET-TOKEN-123"
@@ -157,4 +158,51 @@ func TestZaloWithNoRecipientsSaysSoInsteadOfSilentlyDoingNothing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "không có người nhận") {
 		t.Fatalf("got %v, want an error that says there is nobody to send to", err)
 	}
+}
+
+func TestZaloSlowChatDoesNotCostTheOnesAfterIt(t *testing.T) {
+	f := newFakeZaloHangOn(t, "chat-slow")
+	ch := NewZaloBot(f.srv.URL, testToken, fixed("chat-slow", "chat-b", "chat-c"), f.srv.Client()).(*zaloBot)
+	ch.perRecipient = 50 * time.Millisecond
+	err := ch.Send(context.Background(), "x")
+	if err == nil {
+		t.Fatal("the slow chat should be reported")
+	}
+	got := map[string]bool{}
+	for _, c := range f.got() {
+		got[c.ChatID] = true
+	}
+	if !got["chat-b"] || !got["chat-c"] {
+		t.Errorf("later chats were lost: %v", got)
+	}
+}
+
+func TestZaloBudgetCoversEveryRecipientAndNeverZero(t *testing.T) {
+	ch := NewZaloBot("http://x", testToken, fixed(), nil).(*zaloBot)
+	if b := ch.Budget(); b < time.Duration(zaloMaxRecipients)*ch.perRecipient {
+		t.Errorf("budget %v is below %d recipients at %v", b, zaloMaxRecipients, ch.perRecipient)
+	}
+}
+
+// newFakeZaloHangOn answers every chat at once except one, which it holds until the caller gives up.
+func newFakeZaloHangOn(t *testing.T, hang string) *fakeZalo {
+	t.Helper()
+	f := &fakeZalo{}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var in struct {
+			ChatID string `json:"chat_id"`
+		}
+		_ = json.Unmarshal(raw, &in)
+		f.mu.Lock()
+		f.calls = append(f.calls, sent{ChatID: in.ChatID})
+		f.mu.Unlock()
+		if in.ChatID == hang {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = io.WriteString(w, `{"ok":true,"result":{}}`)
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
 }

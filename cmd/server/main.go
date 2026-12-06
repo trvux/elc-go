@@ -170,7 +170,12 @@ func main() {
 	for email, role := range adminRoles {
 		roleNames[email] = string(role)
 	}
-	alerts := alert.Build(alert.ConfigFromEnv(os.Getenv, roleNames), alertMailer, log)
+	// Zalo also goes to every active admin who linked their own Zalo (read at send time, so a
+	// demoted admin stops at once).
+	alertCfg := alert.ConfigFromEnv(os.Getenv, roleNames)
+	zaloLinkRepo := authinfra.NewPostgresZaloLinkRepository(pool)
+	alertCfg.ZaloLinked = zaloLinkRepo.ZaloRecipients
+	alerts := alert.Build(alertCfg, alertMailer, log)
 	startedAt := time.Now()
 
 	authHandler := authpresentation.NewAuthHandler(

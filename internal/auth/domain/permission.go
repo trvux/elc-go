@@ -104,3 +104,10 @@ func CanManageAccounts(role string) bool {
 func CanExportLeads(role string) bool {
 	return Role(role).HasPermission(PermissionLeadsExport)
 }
+
+// CanReceiveAlerts is who may link a Zalo account to the alert bot, and who is sent alerts. The
+// admin routes and the recipient query both ask here, so a role cannot be allowed to link but
+// skipped when sending, or the other way round.
+func CanReceiveAlerts(role string) bool {
+	return Role(role) == RoleAdmin || Role(role) == RoleSuperAdmin
+}
