@@ -18,14 +18,21 @@ import (
 	"github.com/trvux/elc-go/internal/platform/zalobot"
 )
 
+// ZaloPollBudget is the longest one Poll may take, lock wait included, before the messages it
+// already read are finished and the link is read back. The HTTP handler must allow more.
+const ZaloPollBudget = 28 * time.Second
+
 const (
 	zaloCodeAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ" // Crockford base32: no I, L, O, U
 	zaloCodeLen      = 8                                  // 8 x 5 bits = 40 bits
 	zaloCodeTTL      = 10 * time.Minute
 
-	zaloPollBudget  = 15 * time.Second                 // total time one Poll may take, lock wait included
-	zaloPollWait    = 3                                // seconds each getUpdates waits
-	zaloMinLeft     = (zaloPollWait + 1) * time.Second // less than this left after waiting for the lock: not worth a getUpdates
+	// Zalo's getUpdates does not keep messages for a later call: it only hands over what arrives
+	// while a call is waiting (seen on production, 2026-12-07). So a Poll is a long wait, held
+	// open while the admin sends the code, and the page starts the next one as soon as it ends.
+	zaloPollWait    = 24              // at most this many seconds per getUpdates
+	zaloNetMargin   = 3 * time.Second // left over each wait for the round trip, so the answer is not cut off
+	zaloMinLeft     = zaloNetMargin + 2*time.Second
 	zaloPollMaxMsgs = 20
 
 	zaloMaxWrong  = 5
@@ -45,7 +52,8 @@ const (
 var zaloCodePattern = regexp.MustCompile(`(?i)(?:(\belc[\s-]*)|\b)([0-9a-z]{4})[\s-]?([0-9a-z]{4})\b`)
 
 // ZaloLinkService lets an admin link their Zalo to the alert bot with a one-time code.
-// Nothing here listens: the admin presses a button, the server reads the bot's inbox once.
+// Nothing here listens on its own: while the admin's page waits, each Poll keeps one getUpdates
+// open, and only then can Zalo hand a message over.
 type ZaloLinkService struct {
 	bot  domain.ZaloBot
 	repo domain.ZaloLinkRepository
@@ -54,6 +62,8 @@ type ZaloLinkService struct {
 
 	budget       time.Duration // whole Poll, lock wait included
 	minRemaining time.Duration // after waiting for the lock, a getUpdates needs at least this much budget left
+	margin       time.Duration // budget kept back from each getUpdates wait for the round trip
+	second       time.Duration // one unit of the getUpdates wait; shorter in tests
 	handleBudget time.Duration // per message: the database work
 	replyBudget  time.Duration // per notice sent
 	statusBudget time.Duration // the last read of the link
@@ -63,6 +73,9 @@ type ZaloLinkService struct {
 
 	mu    sync.Mutex
 	wrong map[string]*zaloWrong
+	// linkedCh is closed (and replaced) each time a message links a chat, so a Poll waiting for
+	// the lock hears at once that the holder read its message.
+	linkedCh chan struct{}
 }
 
 type zaloWrong struct {
@@ -77,13 +90,13 @@ func NewZaloLinkService(bot domain.ZaloBot, repo domain.ZaloLinkRepository, log 
 	}
 	return &ZaloLinkService{
 		bot: bot, repo: repo, log: log, now: time.Now,
-		budget: zaloPollBudget, minRemaining: zaloMinLeft, handleBudget: zaloHandleBudget, replyBudget: zaloReplyBudget, statusBudget: zaloStatusBudget,
+		budget: ZaloPollBudget, minRemaining: zaloMinLeft, margin: zaloNetMargin, second: time.Second, handleBudget: zaloHandleBudget, replyBudget: zaloReplyBudget, statusBudget: zaloStatusBudget,
 		lock:  make(chan struct{}, 1),
-		wrong: map[string]*zaloWrong{},
+		wrong: map[string]*zaloWrong{}, linkedCh: make(chan struct{}),
 	}
 }
 
-// WithBudget sets how long one Poll may take (default 15 seconds). For tests and tuning.
+// WithBudget sets how long one Poll may take (default ZaloPollBudget). For tests and tuning.
 func (s *ZaloLinkService) WithBudget(d time.Duration) *ZaloLinkService {
 	s.budget = d
 	return s
@@ -107,10 +120,10 @@ func (s *ZaloLinkService) NewCode(ctx context.Context, userID string) (string, t
 	return "ELC-" + b.String(), expires, nil
 }
 
-// Poll reads what people sent the bot, links every chat that sent a good code (to whichever
+// Poll waits for what people send the bot, links every chat that sent a good code (to whichever
 // admin the code belongs to, not just userID), and answers whether userID is linked, read from
-// the database. It is bounded: it stops on "no more updates", after 15 seconds, or after 20
-// messages.
+// the database. It returns as soon as userID is linked, when a whole wait ends with nothing
+// (Zalo's 408), when the budget is spent, or after 20 messages.
 func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error) {
 	pollCtx, cancel := context.WithTimeout(ctx, s.budget)
 	defer cancel()
@@ -124,40 +137,62 @@ func (s *ZaloLinkService) Poll(ctx context.Context, userID string) (bool, error)
 		acquired = true
 	default:
 		waited = true
+	}
+	for !acquired {
+		ch := s.linkedChan()
 		select {
 		case s.lock <- struct{}{}:
 			acquired = true
+		case <-ch:
+			// The holder linked someone. If it was this admin, say so now, not when its wait ends.
+			gctx, gcancel := context.WithTimeout(context.WithoutCancel(ctx), s.statusBudget)
+			linked, _, err := s.repo.GetLink(gctx, userID)
+			gcancel()
+			if err == nil && linked {
+				return true, nil
+			}
 		case <-pollCtx.Done():
 			// Another poll is reading the inbox and may be reading our message too; the database says.
+			return s.status(ctx, userID)
 		}
 	}
-	if acquired {
-		defer func() { <-s.lock }()
-		dl, _ := pollCtx.Deadline()
-		if !waited || time.Until(dl) >= s.minRemaining {
-			if err := s.drain(ctx, pollCtx); err != nil {
-				if ctx.Err() != nil {
-					return false, ctx.Err()
-				}
-				return false, err
+	defer func() { <-s.lock }()
+	dl, _ := pollCtx.Deadline()
+	if !waited || time.Until(dl) >= s.minRemaining {
+		if err := s.drain(ctx, pollCtx, userID); err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
 			}
+			return false, err
 		}
 	}
+	return s.status(ctx, userID)
+}
+
+func (s *ZaloLinkService) status(ctx context.Context, userID string) (bool, error) {
 	sctx, scancel := context.WithTimeout(ctx, s.statusBudget)
 	defer scancel()
 	linked, _, err := s.repo.GetLink(sctx, userID)
 	return linked, err
 }
 
-// drain reads the inbox while pollCtx lives, and always finishes the messages it has read.
-// The deadline only stops new getUpdates calls: a message Zalo already handed over is not
-// handed over again.
-func (s *ZaloLinkService) drain(ctx, pollCtx context.Context) error {
+// drain keeps a getUpdates waiting while pollCtx lives, and always finishes the messages it has
+// read. The deadline only stops new getUpdates calls: a message Zalo already handed over is not
+// handed over again. Each wait is cut to fit the budget left, so the deadline does not cut a
+// call while Zalo may be handing a message over.
+func (s *ZaloLinkService) drain(ctx, pollCtx context.Context, userID string) error {
 	for seen := 0; seen < zaloPollMaxMsgs; {
-		ups, err := s.bot.GetUpdates(pollCtx, zaloPollWait)
+		wait := s.waitFor(pollCtx)
+		if wait < 1 {
+			if seen > 0 {
+				return nil // too little left for another wait
+			}
+			wait = 1 // a tiny budget (tests, tuning) still asks Zalo once, so silence is reported
+		}
+		ups, err := s.bot.GetUpdates(pollCtx, wait)
 		switch {
 		case errors.Is(err, domain.ErrZaloNoUpdates):
-			return nil
+			return nil // Zalo waited the whole time and nothing came: the page asks again
 		case err != nil && ctx.Err() != nil:
 			return ctx.Err() // the caller left; not our deadline
 		case err != nil && pollCtx.Err() != nil && seen == 0:
@@ -183,8 +218,25 @@ func (s *ZaloLinkService) drain(ctx, pollCtx context.Context) error {
 		if first != nil {
 			return first
 		}
+		// Someone else's message (another admin's code, or chatter) does not end the wait;
+		// ours does, so the page hears at once.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.statusBudget)
+		linked, _, err := s.repo.GetLink(sctx, userID)
+		cancel()
+		if err == nil && linked {
+			return nil
+		}
 	}
 	return nil
+}
+
+// waitFor is the getUpdates wait, in seconds, that fits in what is left of pollCtx.
+func (s *ZaloLinkService) waitFor(pollCtx context.Context) int {
+	dl, ok := pollCtx.Deadline()
+	if !ok {
+		return zaloPollWait
+	}
+	return min(zaloPollWait, int((time.Until(dl)-s.margin)/s.second))
 }
 
 func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error {
@@ -208,6 +260,7 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 		switch res.Outcome {
 		case domain.ZaloLinkedNow:
 			good = true
+			s.announceLinked()
 			s.reply(ctx, u.ChatID, "Đã đăng ký nhận cảnh báo ELC cho tài khoản "+res.AccountName+". Muốn dừng, huỷ trong trang quản trị.")
 			if res.ReplacedChatID != "" {
 				s.reply(ctx, res.ReplacedChatID, "Tài khoản "+res.AccountName+" vừa chuyển nhận cảnh báo ELC sang một Zalo khác. Zalo này sẽ không nhận nữa.")
@@ -224,6 +277,20 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 		s.countWrong(u.ChatID)
 	}
 	return nil
+}
+
+func (s *ZaloLinkService) linkedChan() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.linkedCh
+}
+
+// announceLinked wakes every Poll waiting for the lock.
+func (s *ZaloLinkService) announceLinked() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.linkedCh)
+	s.linkedCh = make(chan struct{})
 }
 
 // reply sends a notice. A failed one does not undo the link, and must not fail the poll.

@@ -14,11 +14,17 @@ import (
 	"github.com/trvux/elc-go/internal/auth/domain"
 )
 
-// fakeZaloBot hands out queued updates one per call, like the real getUpdates.
+// fakeZaloBot hands out queued updates one per call. The queue stands for messages that arrive
+// just as a call starts. Like the real getUpdates, a message sent with arrive reaches the bot
+// only while a call is waiting; otherwise it is lost.
 type fakeZaloBot struct {
 	mu      sync.Mutex
 	queue   []domain.ZaloUpdate
 	polls   int
+	waits   []int                  // the wait asked for by each call, in seconds
+	sec     time.Duration          // when set, an empty call waits wait*sec for arrive, then 408
+	live    chan domain.ZaloUpdate // arrive hands a message to a waiting call through this
+	lost    int                    // messages sent while no call was waiting
 	replies []reply
 	err     error // returned once the queue is empty, instead of ErrZaloNoUpdates
 	block   chan struct{}
@@ -30,11 +36,24 @@ type fakeZaloBot struct {
 
 type reply struct{ ChatID, Text string }
 
-func (b *fakeZaloBot) GetUpdates(ctx context.Context, _ int) ([]domain.ZaloUpdate, error) {
+func (b *fakeZaloBot) GetUpdates(ctx context.Context, wait int) ([]domain.ZaloUpdate, error) {
 	b.mu.Lock()
 	b.polls++
-	block := b.block
+	b.waits = append(b.waits, wait)
+	block, sec, live, queued := b.block, b.sec, b.live, len(b.queue) > 0
 	b.mu.Unlock()
+	if sec > 0 && !queued {
+		timer := time.NewTimer(time.Duration(wait) * sec)
+		defer timer.Stop()
+		select {
+		case u := <-live:
+			return []domain.ZaloUpdate{u}, nil
+		case <-timer.C:
+			return nil, domain.ErrZaloNoUpdates
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	if block != nil {
 		select {
 		case <-ctx.Done():
@@ -78,6 +97,25 @@ func (b *fakeZaloBot) SendMessage(ctx context.Context, chatID, text string) erro
 	defer b.mu.Unlock()
 	b.replies = append(b.replies, reply{chatID, text})
 	return nil
+}
+
+func (b *fakeZaloBot) waitsSeen() []int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]int(nil), b.waits...)
+}
+
+// arrive is a message reaching Zalo now: a waiting call gets it, otherwise it is gone.
+func (b *fakeZaloBot) arrive(u domain.ZaloUpdate) bool {
+	select {
+	case b.live <- u:
+		return true
+	default:
+		b.mu.Lock()
+		b.lost++
+		b.mu.Unlock()
+		return false
+	}
 }
 
 func (b *fakeZaloBot) said() []reply {
@@ -204,6 +242,9 @@ func newZaloRig(t *testing.T) *zaloRig {
 	}
 	rig.svc = NewZaloLinkService(rig.bot, rig.repo, nil)
 	rig.svc.now = func() time.Time { return *rig.now }
+	// A getUpdates "second" is a millisecond here, so budgets of a few dozen milliseconds still
+	// leave room for a wait.
+	rig.svc.second, rig.svc.margin = time.Millisecond, 3*time.Millisecond
 	return rig
 }
 
@@ -690,5 +731,143 @@ func TestPollThatWaitedForTheLockAndHasNoTimeLeftReadsTheDatabaseInstead(t *test
 	<-done
 	if rig.bot.polls != 1 {
 		t.Errorf("the late poll still called getUpdates (%d calls)", rig.bot.polls)
+	}
+}
+
+// longPollRig is a bot that behaves like the real one: a call waits, and only a message that
+// arrives during the wait is handed over.
+func longPollRig(t *testing.T) *zaloRig {
+	t.Helper()
+	rig := newZaloRig(t)
+	rig.bot.sec = 10 * time.Millisecond
+	rig.bot.live = make(chan domain.ZaloUpdate)
+	rig.svc.second, rig.svc.margin = 10*time.Millisecond, 30*time.Millisecond
+	return rig
+}
+
+// sendAt sends a message to the bot after d, retrying a few times like an admin who sees no answer.
+func (r *zaloRig) sendAt(d time.Duration, chat, text string) {
+	go func() {
+		time.Sleep(d)
+		u := domain.ZaloUpdate{ChatID: chat, SenderName: "Người " + chat, Text: text}
+		for i := 0; i < 50 && !r.bot.arrive(u); i++ {
+			time.Sleep(time.Millisecond)
+		}
+	}()
+}
+
+// Production, 2026-12-07: the admin sent the code, then pressed "check"; a 3-second getUpdates
+// found nothing because Zalo had not kept the message. A Poll must be a long wait that is open
+// while the admin sends the code.
+func TestPollWaitsLongEnoughForTheCodeSentWhileItWaits(t *testing.T) {
+	rig := longPollRig(t)
+	code := rig.code(t, "u1")
+	rig.sendAt(60*time.Millisecond, "chat-1", code) // 6 "seconds" into the wait
+	linked, err := rig.svc.Poll(context.Background(), "u1")
+	if err != nil || !linked {
+		t.Fatalf("got %v, %v; want linked by the message sent during the wait", linked, err)
+	}
+	if rig.bot.waits[0] < 20 {
+		t.Errorf("first getUpdates waited %d s, want a long wait (20 s or more)", rig.bot.waits[0])
+	}
+}
+
+func TestPollReturnsAsSoonAsTheAdminIsLinked(t *testing.T) {
+	rig := longPollRig(t)
+	code := rig.code(t, "u1")
+	rig.sendAt(30*time.Millisecond, "chat-1", code)
+	if !rig.poll(t, "u1") {
+		t.Fatal("not linked")
+	}
+	if len(rig.bot.waits) != 1 {
+		t.Errorf("getUpdates calls %v, want exactly one: the poll must stop once linked", rig.bot.waits)
+	}
+}
+
+// A holds the lock and reads B's code. B, waiting for the lock, must hear it at once, not when
+// A's long wait ends.
+func TestAPollWaitingForTheLockHearsWhenTheHolderLinksIt(t *testing.T) {
+	rig := longPollRig(t)
+	rig.svc.budget = 2 * time.Second
+	c1, c2 := rig.code(t, "u1"), rig.code(t, "u2")
+	aDone := make(chan struct{})
+	go func() { _, _ = rig.svc.Poll(context.Background(), "u1"); close(aDone) }()
+	time.Sleep(30 * time.Millisecond) // A holds the lock, waiting in getUpdates
+	bDone := make(chan bool, 1)
+	go func() { linked, _ := rig.svc.Poll(context.Background(), "u2"); bDone <- linked }()
+	time.Sleep(30 * time.Millisecond) // B waits for the lock
+	rig.sendAt(0, "chat-2", c2)
+	select {
+	case linked := <-bDone:
+		if !linked {
+			t.Fatal("B returned not linked")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("B did not hear that A linked it")
+	}
+	select {
+	case <-aDone:
+		t.Fatal("A ended; the test meant A to still hold the lock")
+	default:
+	}
+	if w := rig.bot.waitsSeen(); len(w) > 2 {
+		t.Errorf("getUpdates calls %v: B must not have called getUpdates itself", w)
+	}
+	rig.sendAt(0, "chat-1", c1)
+	<-aDone
+}
+
+func TestSomeoneElsesMessageDoesNotEndTheWait(t *testing.T) {
+	rig := longPollRig(t)
+	code := rig.code(t, "u1")
+	rig.sendAt(20*time.Millisecond, "noise", "xin chào")
+	rig.sendAt(80*time.Millisecond, "chat-1", code)
+	if !rig.poll(t, "u1") {
+		t.Fatal("the wait ended on the chatter and missed the code")
+	}
+	if len(rig.bot.waits) < 2 {
+		t.Errorf("getUpdates calls %v, want a second wait after the chatter", rig.bot.waits)
+	}
+}
+
+func TestEachWaitFitsInWhatIsLeftOfTheBudget(t *testing.T) {
+	rig := longPollRig(t)
+	rig.svc.budget = 100 * time.Millisecond // 10 "seconds", 3 kept for the round trip
+	linked, err := rig.svc.Poll(context.Background(), "u1")
+	if err != nil || linked {
+		t.Fatalf("got %v, %v", linked, err)
+	}
+	if len(rig.bot.waits) != 1 || rig.bot.waits[0] > 7 || rig.bot.waits[0] < 5 {
+		t.Errorf("waits %v, want one wait of about 7 s that ends before the deadline", rig.bot.waits)
+	}
+}
+
+func TestAWaitingPollKeepsWaitingWhenTheHoldersMessageWasNotForIt(t *testing.T) {
+	rig := longPollRig(t)
+	rig.svc.budget = 600 * time.Millisecond
+	c1 := rig.code(t, "u1")
+	rig.code(t, "u2")
+	aDone := make(chan struct{})
+	go func() { _, _ = rig.svc.Poll(context.Background(), "u1"); close(aDone) }()
+	time.Sleep(30 * time.Millisecond)
+	bDone := make(chan bool, 1)
+	go func() { linked, _ := rig.svc.Poll(context.Background(), "u2"); bDone <- linked }()
+	time.Sleep(30 * time.Millisecond)
+	rig.sendAt(0, "chat-1", c1) // A's own code: B is woken, finds itself not linked, waits on
+	<-aDone
+	if linked := <-bDone; linked {
+		t.Fatal("B linked by someone else's code")
+	}
+}
+
+func TestTheDefaultPollIsALongWaitThatTheHandlerOutlasts(t *testing.T) {
+	svc := NewZaloLinkService(&fakeZaloBot{}, newFakeZaloRepo(nil), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), svc.budget)
+	defer cancel()
+	if w := svc.waitFor(ctx); w < 20 || w > 25 {
+		t.Errorf("first wait %d s, want 20 to 25", w)
+	}
+	if ZaloPollBudget > 30*time.Second {
+		t.Errorf("budget %v: keep it near 25 s so the page's loop stays quick", ZaloPollBudget)
 	}
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/trvux/elc-go/internal/auth/application"
 	"github.com/trvux/elc-go/internal/auth/domain"
 	"github.com/trvux/elc-go/internal/platform/apperr"
 	"github.com/trvux/elc-go/internal/platform/httpserver"
@@ -24,9 +25,10 @@ type ZaloLinks interface {
 	Unlink(ctx context.Context, userID string) error
 }
 
-// checkTimeout is above what Poll allows itself (15 s for the inbox, then the database), so it
-// only ends a call that Poll's own limits did not. The server has no WriteTimeout.
-const checkTimeout = 30 * time.Second
+// checkTimeout is above what Poll allows itself (application.ZaloPollBudget for the wait, then the
+// messages read and the database), so it only ends a call that Poll's own limits did not. The
+// server has no WriteTimeout. The Next action that calls this waits longer still.
+const checkTimeout = application.ZaloPollBudget + 12*time.Second
 
 var botUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._]{0,63}$`)
 
@@ -46,9 +48,11 @@ func NewZaloHandler(svc ZaloLinks, botUsername string) *ZaloHandler {
 	h := &ZaloHandler{
 		svc:          svc,
 		checkTimeout: checkTimeout,
-		// A new code makes the old one useless and each costs a row; checks cost a call to Zalo.
+		// A new code makes the old one useless and each costs a row. A check is one long wait on
+		// Zalo (about 25 s), and the page starts the next as soon as one ends: one code's ten
+		// minutes need about 25 checks, so 60 leaves room for a second code and a few errors.
 		codeLimiter:  ratelimit.New(5, 10*time.Minute),
-		checkLimiter: ratelimit.New(30, 10*time.Minute),
+		checkLimiter: ratelimit.New(60, 10*time.Minute),
 	}
 	if botUsernamePattern.MatchString(strings.TrimSpace(botUsername)) {
 		h.botURL = "https://zalo.me/" + strings.TrimSpace(botUsername)
@@ -103,7 +107,7 @@ func (h *ZaloHandler) CreateCode(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, http.StatusOK, zaloLinkResponse{Code: code, ExpiresAt: expires.UTC().Format(time.RFC3339), BotURL: h.botURL})
 }
 
-// Check reads the bot's inbox once and says whether this admin is linked now.
+// Check waits once for messages to the bot (one long-poll) and says whether this admin is linked now.
 func (h *ZaloHandler) Check(w http.ResponseWriter, r *http.Request) {
 	uid, _ := httpserver.UserIDFromContext(r.Context())
 	if !h.checkLimiter.Allow(uid) {
