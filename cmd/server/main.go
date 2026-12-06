@@ -44,6 +44,7 @@ import (
 	newspresentation "github.com/trvux/elc-go/internal/news/presentation"
 	pageinfra "github.com/trvux/elc-go/internal/page/infrastructure"
 	pagepresentation "github.com/trvux/elc-go/internal/page/presentation"
+	"github.com/trvux/elc-go/internal/platform/alert"
 	"github.com/trvux/elc-go/internal/platform/db"
 	"github.com/trvux/elc-go/internal/platform/httpserver"
 	"github.com/trvux/elc-go/internal/platform/logger"
@@ -152,15 +153,25 @@ func main() {
 
 	appBaseURL := os.Getenv("APP_BASE_URL")
 	var emailSender authdomain.EmailSender
+	var alertMailer alert.TextMailer // stays nil without SMTP: the email alert channel is then off
 	if smtpHost := os.Getenv("SMTP_HOST"); smtpHost != "" {
-		emailSender = authinfra.NewSMTPEmailSender(
+		smtpSender := authinfra.NewSMTPEmailSender(
 			smtpHost, os.Getenv("SMTP_PORT"), os.Getenv("SMTP_USERNAME"), os.Getenv("SMTP_PASSWORD"),
 			os.Getenv("SMTP_FROM"), appBaseURL,
 		)
+		emailSender, alertMailer = smtpSender, smtpSender
 	} else {
 		log.Warn("SMTP_HOST not set — magic-link emails will be logged instead of sent")
 		emailSender = authinfra.NewLogEmailSender(log, appBaseURL)
 	}
+
+	// Who hears about an incident: the Zalo chat ids and every admin/super_admin above.
+	roleNames := make(map[string]string, len(adminRoles))
+	for email, role := range adminRoles {
+		roleNames[email] = string(role)
+	}
+	alerts := alert.Build(alert.ConfigFromEnv(os.Getenv, roleNames), alertMailer, log)
+	_ = alerts // used by the routing health watch (next PR)
 
 	authHandler := authpresentation.NewAuthHandler(
 		authUserRepo, authTokenRepo, authSessionRepo, googleAuth, tokenIssuer, emailSender, adminRoles,
