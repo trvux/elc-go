@@ -66,3 +66,19 @@ func TestSMTPEmailSender_send_RespectsContextCancellation(t *testing.T) {
 		t.Errorf("send() took %v to return after ctx was canceled at ~150ms — cancellation was not observed promptly", elapsed)
 	}
 }
+
+// SendText is send() under another name; this only proves it is wired to the same code, by
+// failing the same way when nothing listens.
+func TestSMTPEmailSender_SendText_ReportsADialError(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	ln.Close() // nothing listens on this port any more
+
+	sender := &SMTPEmailSender{host: host, port: port, from: "from@example.com", auth: smtp.PlainAuth("", "u", "p", host)}
+	if err := sender.SendText(context.Background(), "to@example.com", "subject", "body"); err == nil {
+		t.Fatal("expected a dial error")
+	}
+}
