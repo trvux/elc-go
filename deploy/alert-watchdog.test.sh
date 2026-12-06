@@ -15,6 +15,9 @@ cat >"$work/docker" <<'EOF'
 #!/usr/bin/env bash
 _events() { exec "$0" _events; }
 case $1 in
+  exec) # fake psql: FAKE_PG_FAIL=1 fails; else prints FAKE_PG_IDS (one per line)
+    [ "${FAKE_PG_FAIL:-}" = 1 ] && { echo "psql: error with $ZALO_BOT_TOKEN" >&2; exit 1; }
+    printf '%b' "${FAKE_PG_IDS:-}" ;;
   inspect) if [ "${FAKE_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; echo "${FAKE_INSPECT:-running healthy}" ;;
   events) if [ "${FAKE_DEAD:-}" = 1 ] || [ "${FAKE_EVENTS_DEAD:-}" = 1 ]; then echo "Cannot connect to the Docker daemon" >&2; exit 1; fi; _events ;;
   _events)
@@ -151,6 +154,36 @@ printf 'ZALO_BOT_TOKEN=%s\r\nALERT_ZALO_CHAT_IDS=chat-a\r\n' "$TOKEN" >"$work/en
 events "health_status: unhealthy"
 ENV_FILE="$work/env" run 4
 check "a CRLF .env gives clean values (one Zalo call, token without a CR)" "$(is "$(zalo) $(grep -c "$(printf '%s\r' "$TOKEN")" "$work/curl.log")" "1 0")"
+
+# Chat ids linked in the database (zalo_recipients) are added to ALERT_ZALO_CHAT_IDS.
+sent_ids() { grep 'ARGS:.*chat_id' "$work/curl.log" | grep -o '"chat_id":"[^"]*"' | sed 's/"chat_id":"//; s/"$//' | sort | tr '\n' ' '; }
+rm -f "$work/state"
+events "health_status: unhealthy"
+FAKE_PG_IDS='db-1\ndb-2\n' run 4
+check "linked ids are added" "$(is "$(sent_ids)" "chat-a db-1 db-2 ")"
+
+rm -f "$work/state"
+events "health_status: unhealthy"
+FAKE_PG_FAIL=1 run 4
+check "psql failing falls back to env ids" "$(is "$(sent_ids) $code" "chat-a  running")"
+check "psql failing logs one short line and no secret" "$(is "$(echo "$out" | grep -c 'recipients')$(echo "$out" | grep -c "$TOKEN")" "10")"
+
+rm -f "$work/state"
+events "health_status: unhealthy"
+FAKE_PG_IDS='chat-a\ndb-1\ndb-1\n' run 4
+check "duplicates between env and database are sent once" "$(is "$(sent_ids)" "chat-a db-1 ")"
+
+rm -f "$work/state"
+events "health_status: unhealthy"
+FAKE_PG_IDS='db-1\nbad"id\nx,y z\n' run 4
+check "a chat id with odd characters is dropped" "$(is "$(sent_ids)" "chat-a db-1 ")"
+
+rm -f "$work/state"
+events "health_status: unhealthy"
+FAKE_PG_FAIL=1 run 4
+leak=ok
+grep -q "$TOKEN" "$work/err" && leak=printed
+check "token never printed (psql error path)" "$(is "$leak" ok)"
 
 echo
 echo "$pass passed, $fail failed"
