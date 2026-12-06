@@ -148,7 +148,7 @@ func (r *PostgresZaloLinkRepository) ZaloRecipients(ctx context.Context) ([]stri
 	rows, err := r.pool.Query(ctx, `
 		SELECT z.chat_id, u.role::text, u.status::text
 		FROM zalo_recipients z JOIN users u ON u.id = z.user_id
-		ORDER BY z.linked_at`)
+		ORDER BY z.linked_at, z.user_id`)
 	if err != nil {
 		return nil, fmt.Errorf("zalo recipients: %w", err)
 	}
