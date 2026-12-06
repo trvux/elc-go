@@ -61,6 +61,13 @@ func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken
 	return s.send(ctx, to, subject, body)
 }
 
+// SendText sends a plain-text mail with the caller's subject and body. platform/alert uses it,
+// so alerts go out over the same SMTP account and timeouts as the login mails. A header line
+// must be ASCII (RFC 5322), so a Vietnamese subject goes out RFC 2047 encoded.
+func (s *SMTPEmailSender) SendText(ctx context.Context, to, subject, body string) error {
+	return s.send(ctx, to, mime.QEncoding.Encode("utf-8", subject), body)
+}
+
 // send is a context-aware reimplementation of smtp.SendMail's steps
 // (dial -> optional STARTTLS -> auth -> mail/rcpt/data -> quit), because
 // smtp.SendMail itself accepts no context and has no way to bound how long
