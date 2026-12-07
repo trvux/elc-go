@@ -16,8 +16,10 @@ import (
 
 var _ domain.ReleaseRepository = (*PostgresRepository)(nil)
 
-// releaseLock serialises publishes: version numbers have no gaps and two
-// publishes never interleave their changes.
+// releaseLock serialises publishes and draft edits: version numbers have no gaps,
+// a draft saved during a publish waits for it instead of being dropped with it.
+// Slug changes take the shared side (migration 000009), so a version's history
+// boundary is exact.
 const releaseLock = `SELECT pg_advisory_xact_lock(hashtext('elc_redirect_release'))`
 
 const draftColumns = `from_path, action, to_path, is_active, note, restored_from, drafted_by, drafted_at`
@@ -41,12 +43,13 @@ func (r *PostgresRepository) ListDrafts(ctx context.Context) ([]domain.Draft, er
 	return out, rows.Err()
 }
 
-func (r *PostgresRepository) PutDraft(ctx context.Context, d domain.Draft) error {
-	_, err := r.db.Exec(ctx, `INSERT INTO redirect_drafts (`+draftColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+func (r *PostgresRepository) PutDraft(ctx context.Context, d *domain.Draft) error {
+	err := r.db.QueryRow(ctx, `INSERT INTO redirect_drafts (`+draftColumns+`) VALUES ($1, $2, $3, $4, $5, $6, $7, now())
 		ON CONFLICT (from_path) DO UPDATE SET action = EXCLUDED.action, to_path = EXCLUDED.to_path,
 			is_active = EXCLUDED.is_active, note = EXCLUDED.note, restored_from = EXCLUDED.restored_from,
-			drafted_by = EXCLUDED.drafted_by, drafted_at = now()`,
-		d.FromPath, string(d.Action), d.ToPath, d.IsActive, d.Note, d.RestoredFrom, d.DraftedBy)
+			drafted_by = EXCLUDED.drafted_by, drafted_at = now()
+		RETURNING drafted_at`,
+		d.FromPath, string(d.Action), d.ToPath, d.IsActive, d.Note, d.RestoredFrom, d.DraftedBy).Scan(&d.DraftedAt)
 	if err != nil {
 		return fmt.Errorf("redirect drafts put: %w", err)
 	}
@@ -57,6 +60,27 @@ func (r *PostgresRepository) DiscardDrafts(ctx context.Context, fromPath string)
 	_, err := r.db.Exec(ctx, `DELETE FROM redirect_drafts WHERE $1 = '' OR from_path = $1`, fromPath)
 	if err != nil {
 		return fmt.Errorf("redirect drafts discard: %w", err)
+	}
+	return nil
+}
+
+func (r *PostgresRepository) WithDraftLock(ctx context.Context, fn func(tx domain.ReleaseRepository) error) error {
+	if r.inTx {
+		return fn(r)
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("redirect draft begin: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
+	if _, err := tx.Exec(ctx, releaseLock); err != nil {
+		return fmt.Errorf("redirect draft lock: %w", err)
+	}
+	if err := fn(&PostgresRepository{pool: r.pool, db: tx, inTx: true}); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("redirect draft commit: %w", err)
 	}
 	return nil
 }
@@ -210,7 +234,8 @@ SELECT p.from_path,
 		(SELECT jsonb_build_object('s', h.before) FROM redirect_history h, b
 		 WHERE h.from_path = p.from_path AND h.seq > b.seq ORDER BY h.seq LIMIT 1)
 	) -> 's',
-	EXISTS (SELECT 1 FROM redirect_history h, b WHERE h.from_path = p.from_path AND h.seq > b.seq AND h.version_id IS NULL)
+	EXISTS (SELECT 1 FROM redirect_history h, b WHERE h.from_path = p.from_path AND h.seq > b.seq AND h.version_id IS NULL),
+	EXISTS (SELECT 1 FROM redirect_history h, b WHERE h.from_path = p.from_path AND h.seq > b.seq AND h.actor = 'auto:slug')
 FROM paths p ORDER BY p.from_path`
 
 func (r *PostgresRepository) RestorePlan(ctx context.Context, id int64) ([]domain.RestoreItem, error) {
@@ -223,7 +248,7 @@ func (r *PostgresRepository) RestorePlan(ctx context.Context, id int64) ([]domai
 	for rows.Next() {
 		var it domain.RestoreItem
 		var state []byte
-		if err := rows.Scan(&it.FromPath, &state, &it.ChangedOutside); err != nil {
+		if err := rows.Scan(&it.FromPath, &state, &it.ChangedOutside, &it.SlugChanged); err != nil {
 			return nil, fmt.Errorf("redirect restore plan scan: %w", err)
 		}
 		if it.State, err = decodeState(state); err != nil {

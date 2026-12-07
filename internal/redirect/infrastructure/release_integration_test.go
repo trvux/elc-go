@@ -6,6 +6,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -260,33 +261,35 @@ func TestRestoreRefusesWithPendingDraft(t *testing.T) {
 }
 
 // AC3: a slug change redirects at once and is in the history as automatic.
-func TestSlugChangeRedirectIsImmediate(t *testing.T) {
-	pool, repo, _ := releasePool(t)
-
-	// a temp content table on one connection, with the real slug-change trigger
+// renameSlug renames a row of a temp content table that carries the real
+// slug-change trigger, as an admin saving a new slug would.
+func renameSlug(t *testing.T, pool *pgxpool.Pool, from, to string) {
+	t.Helper()
 	ctx := context.Background()
 	conn, err := pool.Acquire(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	defer conn.Exec(ctx, `DROP TABLE IF EXISTS zz_r17_slugs`) //nolint:errcheck
-	if _, err := conn.Exec(ctx, `CREATE TEMP TABLE IF NOT EXISTS zz_r17_slugs (id int PRIMARY KEY, slug text, deleted_at timestamptz)`); err != nil {
-		t.Fatal(err)
+	for _, q := range []string{
+		`CREATE TEMP TABLE zz_r17_slugs (id int PRIMARY KEY, slug text, deleted_at timestamptz)`,
+		`CREATE TRIGGER trg_slug_redirect AFTER UPDATE OF slug ON zz_r17_slugs
+			FOR EACH ROW WHEN (OLD.slug IS DISTINCT FROM NEW.slug) EXECUTE FUNCTION elc_record_slug_redirect('` + r17 + `/')`,
+		`INSERT INTO zz_r17_slugs VALUES (1, '` + from + `', NULL)`,
+		`UPDATE zz_r17_slugs SET slug = '` + to + `' WHERE id = 1`,
+		`DROP TABLE zz_r17_slugs`,
+	} {
+		if _, err := conn.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if _, err := conn.Exec(ctx, `DROP TRIGGER IF EXISTS trg_slug_redirect ON zz_r17_slugs`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `CREATE TRIGGER trg_slug_redirect AFTER UPDATE OF slug ON zz_r17_slugs
-		FOR EACH ROW WHEN (OLD.slug IS DISTINCT FROM NEW.slug) EXECUTE FUNCTION elc_record_slug_redirect('`+r17+`/')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `INSERT INTO zz_r17_slugs VALUES (1, 'old', NULL)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := conn.Exec(ctx, `UPDATE zz_r17_slugs SET slug = 'new' WHERE id = 1`); err != nil {
-		t.Fatal(err)
-	}
+}
+
+// AC3: a slug change redirects at once and is in the history as automatic.
+func TestSlugChangeRedirectIsImmediate(t *testing.T) {
+	pool, repo, _ := releasePool(t)
+	ctx := context.Background()
+	renameSlug(t, pool, "old", "new")
 
 	if got := urlState(t, pool, r17+"/old"); got != "redirect "+r17+"/new" {
 		t.Fatalf("slug change not immediate: %s", got)
@@ -297,5 +300,102 @@ func TestSlugChangeRedirectIsImmediate(t *testing.T) {
 	}
 	if len(hist) != 1 || hist[0].Actor != domain.ActorSlugChange || hist[0].VersionID != nil {
 		t.Fatalf("slug change history = %+v", hist)
+	}
+}
+
+// A restore never removes or rewrites a redirect a slug change made after the
+// version: the old URL would 404 or lose its new address. It is left as it is, with a warning.
+func TestRestoreLeavesSlugRedirectAlone(t *testing.T) {
+	pool, repo, actor := releasePool(t)
+	ctx := context.Background()
+	draftCreate(t, repo, actor, r17+"/x", "/")
+	v1 := publish(t, repo, actor).Version.ID
+
+	renameSlug(t, pool, "old", "new")
+	r, _ := repo.GetByFrom(ctx, r17+"/old")
+	note := "sửa tay sau đổi slug"
+	if _, err := application.DraftUpdate(ctx, repo, actor, domain.UpdateRedirectInput{ID: r.ID(), Note: &note}); err != nil {
+		t.Fatal(err)
+	}
+	publish(t, repo, actor)
+
+	plan, err := application.RestoreVersion(ctx, repo, actor, v1)
+	if err == nil {
+		for _, d := range plan.Drafts {
+			if d.FromPath == r17+"/old" {
+				t.Fatalf("restore drafted %+v over a slug redirect", d)
+			}
+		}
+		if len(plan.Warnings) == 0 {
+			t.Fatal("no warning for the slug redirect left alone")
+		}
+	}
+	if got := urlState(t, pool, r17+"/old"); got != "redirect "+r17+"/new" {
+		t.Fatalf("slug redirect after restore = %s", got)
+	}
+}
+
+// A draft written while a publish runs is kept for the next publish, not dropped with the published ones.
+func TestDraftWrittenDuringPublishIsKept(t *testing.T) {
+	pool, repo, actor := releasePool(t)
+	ctx := context.Background()
+	draftCreate(t, repo, actor, r17+"/first", "/")
+
+	done := make(chan error, 1)
+	_, err := repo.InRelease(ctx, actor, "", true, func(tx domain.ReleaseRepository, v *domain.Version) error {
+		go func() {
+			_, err := application.DraftCreate(ctx, repo, actor, domain.CreateRedirectInput{FromPath: r17 + "/late", ToPath: "/"})
+			done <- err
+		}()
+		time.Sleep(300 * time.Millisecond)
+		return tx.DiscardDrafts(ctx, "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := countOf(t, pool, `SELECT count(*) FROM redirect_drafts WHERE from_path = $1`, r17+"/late"); n != 1 {
+		t.Fatal("the draft written during the publish was lost")
+	}
+}
+
+// The response carries the time the draft was saved.
+func TestDraftHasItsTime(t *testing.T) {
+	_, repo, actor := releasePool(t)
+	d, err := application.DraftCreate(context.Background(), repo, actor, domain.CreateRedirectInput{FromPath: r17 + "/t", ToPath: "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.DraftedAt.IsZero() {
+		t.Fatal("drafted_at is zero")
+	}
+}
+
+// A slug change waits for a running publish, so a version's history boundary
+// holds everything committed before it and nothing after.
+func TestSlugChangeWaitsForPublish(t *testing.T) {
+	pool, repo, actor := releasePool(t)
+	ctx := context.Background()
+	draftCreate(t, repo, actor, r17+"/during", "/")
+
+	renamed := make(chan struct{})
+	_, err := repo.InRelease(ctx, actor, "", true, func(tx domain.ReleaseRepository, v *domain.Version) error {
+		go func() { renameSlug(t, pool, "w-old", "w-new"); close(renamed) }()
+		select {
+		case <-renamed:
+			t.Error("slug change ran during the publish")
+		case <-time.After(300 * time.Millisecond):
+		}
+		return tx.DiscardDrafts(ctx, "")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-renamed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slug change still blocked after the publish")
 	}
 }

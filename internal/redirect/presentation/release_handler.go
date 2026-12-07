@@ -104,16 +104,7 @@ func (h *Handler) ListDraft(w http.ResponseWriter, r *http.Request) {
 
 // DiscardDraft drops the draft row for ?path=, or the whole draft without it.
 func (h *Handler) DiscardDraft(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Query().Get("path")
-	if path != "" {
-		p, err := domain.NormalizePath(path)
-		if err != nil {
-			httpserver.WriteError(w, err)
-			return
-		}
-		path = p
-	}
-	if err := h.repo.DiscardDrafts(r.Context(), path); err != nil {
+	if err := application.DiscardDraft(r.Context(), h.repo, r.URL.Query().Get("path")); err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}
@@ -208,11 +199,7 @@ func (h *Handler) Restore(w http.ResponseWriter, r *http.Request) {
 	for i, d := range plan.Drafts {
 		out[i] = toDraftResponse(d)
 	}
-	warnings := plan.Warnings
-	if warnings == nil {
-		warnings = []string{}
-	}
-	httpserver.WriteJSON(w, http.StatusOK, map[string]any{"items": out, "warnings": warnings})
+	httpserver.WriteJSON(w, http.StatusOK, map[string]any{"items": out, "warnings": plan.Warnings})
 }
 
 func (h *Handler) History(w http.ResponseWriter, r *http.Request) {

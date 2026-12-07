@@ -71,12 +71,14 @@ type Release struct {
 }
 
 // RestoreItem is what restoring a version does to one path: put State back
-// (nil = no redirect). ChangedOutside: something other than a publish (a slug
-// change, SQL) changed the path since, and the restore would undo that too.
+// (nil = no redirect). ChangedOutside: SQL by hand changed the path since, and
+// the restore would undo that too. SlugChanged: a slug change did, and the
+// restore leaves the path alone.
 type RestoreItem struct {
 	FromPath       string
 	State          *RedirectState
 	ChangedOutside bool
+	SlugChanged    bool
 }
 
 type HistoryFilter struct {
@@ -89,9 +91,13 @@ type HistoryFilter struct {
 type ReleaseRepository interface {
 	Repository
 	ListDrafts(ctx context.Context) ([]Draft, error)
-	PutDraft(ctx context.Context, d Draft) error
+	// PutDraft saves d and sets its DraftedAt.
+	PutDraft(ctx context.Context, d *Draft) error
 	// DiscardDrafts removes the draft row for fromPath, or every row when fromPath is "".
 	DiscardDrafts(ctx context.Context, fromPath string) error
+	// WithDraftLock runs fn in one transaction that holds the release lock, so draft
+	// edits never interleave with a publish or with each other.
+	WithDraftLock(ctx context.Context, fn func(tx ReleaseRepository) error) error
 	// InRelease runs fn in one transaction that holds the release lock and records
 	// every change to redirects under a new version published by actor. The
 	// transaction commits only when commit is true and fn returns nil; otherwise

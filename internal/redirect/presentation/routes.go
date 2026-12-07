@@ -23,16 +23,17 @@ func RegisterRoutes(r chi.Router, h *Handler, verifier httpserver.TokenVerifier)
 			r.Get("/draft", h.ListDraft)
 			r.Delete("/draft", h.DiscardDraft)
 			r.Post("/draft/preview", h.Preview)
-			r.Post("/draft/publish", h.Publish)
 			r.Get("/versions", h.ListVersions)
 			r.Get("/versions/{n}", h.GetVersion)
-			r.Post("/versions/{n}/restore", h.Restore)
 			r.Get("/history", h.History)
 		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(httpserver.RequirePermission(authdomain.CanDeleteContent))
 			r.Delete("/{id}", h.Delete)
+			// a publish or a restore can delete redirects, like DELETE /{id}
+			r.Post("/draft/publish", h.Publish)
+			r.Post("/versions/{n}/restore", h.Restore)
 		})
 	})
 }

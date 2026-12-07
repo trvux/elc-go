@@ -24,63 +24,91 @@ func DraftCreate(ctx context.Context, repo domain.ReleaseRepository, actor strin
 	if err != nil {
 		return nil, err
 	}
-	existing, err := repo.GetByFrom(ctx, r.FromPath())
-	if err != nil {
-		return nil, err
-	}
-	if existing != nil {
-		return nil, apperr.NewConflictError("đã có chuyển hướng cho đường dẫn " + r.FromPath())
-	}
-	d := domain.Draft{FromPath: r.FromPath(), Action: domain.DraftUpsert, ToPath: r.ToPath(), IsActive: true, Note: r.Note(), DraftedBy: actor}
-	return &d, repo.PutDraft(ctx, d)
+	d := &domain.Draft{FromPath: r.FromPath(), Action: domain.DraftUpsert, ToPath: r.ToPath(), IsActive: true, Note: r.Note(), DraftedBy: actor}
+	return d, repo.WithDraftLock(ctx, func(tx domain.ReleaseRepository) error {
+		existing, err := tx.GetByFrom(ctx, r.FromPath())
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			return apperr.NewConflictError("đã có chuyển hướng cho đường dẫn " + r.FromPath())
+		}
+		return tx.PutDraft(ctx, d)
+	})
 }
 
 // DraftUpdate drafts a change to a published redirect, on top of any change already drafted for it.
 func DraftUpdate(ctx context.Context, repo domain.ReleaseRepository, actor string, input domain.UpdateRedirectInput) (*domain.Draft, error) {
-	r, err := repo.GetByID(ctx, input.ID)
-	if err != nil {
-		return nil, err
-	}
-	if r == nil {
-		return nil, apperr.NewNotFoundError("redirect")
-	}
-	d := domain.Draft{FromPath: r.FromPath(), Action: domain.DraftUpsert, ToPath: r.ToPath(), IsActive: r.IsActive(), Note: r.Note()}
-	if pending, err := draftFor(ctx, repo, r.FromPath()); err != nil {
-		return nil, err
-	} else if pending != nil && pending.Action == domain.DraftUpsert {
-		d.ToPath, d.IsActive, d.Note = pending.ToPath, pending.IsActive, pending.Note
-	}
+	var to string
 	if input.ToPath != nil {
-		to, err := domain.NormalizeTarget(*input.ToPath)
+		t, err := domain.NormalizeTarget(*input.ToPath)
 		if err != nil {
 			return nil, apperr.NewValidationError("validation failed", map[string][]string{"to_path": {"đích không hợp lệ"}})
 		}
-		if to == r.FromPath() {
-			return nil, apperr.NewValidationError("validation failed", map[string][]string{"to_path": {"đích trùng với đường dẫn nguồn"}})
+		to = t
+	}
+	var d *domain.Draft
+	err := repo.WithDraftLock(ctx, func(tx domain.ReleaseRepository) error {
+		r, err := tx.GetByID(ctx, input.ID)
+		if err != nil {
+			return err
 		}
-		d.ToPath = to
-	}
-	if input.Note != nil {
-		d.Note = strings.TrimSpace(*input.Note)
-	}
-	if input.IsActive != nil {
-		d.IsActive = *input.IsActive
-	}
-	d.DraftedBy = actor
-	return &d, repo.PutDraft(ctx, d)
+		if r == nil {
+			return apperr.NewNotFoundError("redirect")
+		}
+		d = &domain.Draft{FromPath: r.FromPath(), Action: domain.DraftUpsert, ToPath: r.ToPath(), IsActive: r.IsActive(), Note: r.Note()}
+		pending, err := draftFor(ctx, tx, r.FromPath())
+		if err != nil {
+			return err
+		}
+		if pending != nil && pending.Action == domain.DraftUpsert {
+			d.ToPath, d.IsActive, d.Note, d.RestoredFrom = pending.ToPath, pending.IsActive, pending.Note, pending.RestoredFrom
+		}
+		if input.ToPath != nil {
+			if to == r.FromPath() {
+				return apperr.NewValidationError("validation failed", map[string][]string{"to_path": {"đích trùng với đường dẫn nguồn"}})
+			}
+			d.ToPath = to
+		}
+		if input.Note != nil {
+			d.Note = strings.TrimSpace(*input.Note)
+		}
+		if input.IsActive != nil {
+			d.IsActive = *input.IsActive
+		}
+		d.DraftedBy = actor
+		return tx.PutDraft(ctx, d)
+	})
+	return d, err
 }
 
 // DraftDelete drafts the removal of a published redirect.
 func DraftDelete(ctx context.Context, repo domain.ReleaseRepository, actor, id string) (*domain.Draft, error) {
-	r, err := repo.GetByID(ctx, id)
-	if err != nil {
-		return nil, err
+	var d *domain.Draft
+	err := repo.WithDraftLock(ctx, func(tx domain.ReleaseRepository) error {
+		r, err := tx.GetByID(ctx, id)
+		if err != nil {
+			return err
+		}
+		if r == nil {
+			return apperr.NewNotFoundError("redirect")
+		}
+		d = &domain.Draft{FromPath: r.FromPath(), Action: domain.DraftDelete, DraftedBy: actor}
+		return tx.PutDraft(ctx, d)
+	})
+	return d, err
+}
+
+// DiscardDraft drops the draft row for path, or the whole draft when path is "".
+func DiscardDraft(ctx context.Context, repo domain.ReleaseRepository, path string) error {
+	if path != "" {
+		p, err := domain.NormalizePath(path)
+		if err != nil {
+			return err
+		}
+		path = p
 	}
-	if r == nil {
-		return nil, apperr.NewNotFoundError("redirect")
-	}
-	d := domain.Draft{FromPath: r.FromPath(), Action: domain.DraftDelete, DraftedBy: actor}
-	return &d, repo.PutDraft(ctx, d)
+	return repo.WithDraftLock(ctx, func(tx domain.ReleaseRepository) error { return tx.DiscardDrafts(ctx, path) })
 }
 
 func draftFor(ctx context.Context, repo domain.ReleaseRepository, from string) (*domain.Draft, error) {
@@ -173,42 +201,53 @@ type RestorePlan struct {
 // the paths later versions changed. It is published like any draft. Redirects no
 // publish touched since (slug changes made after) are left as they are.
 func RestoreVersion(ctx context.Context, repo domain.ReleaseRepository, actor string, id int64) (*RestorePlan, error) {
-	v, err := repo.GetVersion(ctx, id)
+	plan := &RestorePlan{Drafts: []domain.Draft{}, Warnings: []string{}}
+	err := repo.WithDraftLock(ctx, func(tx domain.ReleaseRepository) error {
+		v, err := tx.GetVersion(ctx, id)
+		if err != nil {
+			return err
+		}
+		if v == nil {
+			return apperr.NewNotFoundError("phiên bản")
+		}
+		pending, err := tx.ListDrafts(ctx)
+		if err != nil {
+			return err
+		}
+		if len(pending) > 0 {
+			return apperr.NewConflictError("nháp đang có thay đổi chưa đưa lên: đưa lên hoặc bỏ nháp trước khi khôi phục")
+		}
+		items, err := tx.RestorePlan(ctx, id)
+		if err != nil {
+			return err
+		}
+		for _, it := range items {
+			if it.SlugChanged {
+				// the old URL of renamed content must keep its redirect
+				plan.Warnings = append(plan.Warnings, it.FromPath+": giữ nguyên, vì đã có redirect tự động do đổi slug sau phiên bản này")
+				continue
+			}
+			d := domain.Draft{FromPath: it.FromPath, Action: domain.DraftDelete, RestoredFrom: &id, DraftedBy: actor}
+			if it.State != nil {
+				d.Action, d.ToPath, d.IsActive, d.Note = domain.DraftUpsert, it.State.ToPath, it.State.IsActive, it.State.Note
+			}
+			if err := tx.PutDraft(ctx, &d); err != nil {
+				return err
+			}
+			plan.Drafts = append(plan.Drafts, d)
+			if it.ChangedOutside {
+				plan.Warnings = append(plan.Warnings, it.FromPath+": đã bị sửa bằng SQL sau phiên bản này, khôi phục sẽ ghi đè")
+			}
+		}
+		if len(plan.Drafts) == 0 && len(plan.Warnings) == 0 {
+			return apperr.NewValidationError("validation failed", map[string][]string{
+				"version": {fmt.Sprintf("sau phiên bản %d không có thay đổi nào để khôi phục", id)},
+			})
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if v == nil {
-		return nil, apperr.NewNotFoundError("phiên bản")
-	}
-	pending, err := repo.ListDrafts(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(pending) > 0 {
-		return nil, apperr.NewConflictError("nháp đang có thay đổi chưa đưa lên: đưa lên hoặc bỏ nháp trước khi khôi phục")
-	}
-	items, err := repo.RestorePlan(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	if len(items) == 0 {
-		return nil, apperr.NewValidationError("validation failed", map[string][]string{
-			"version": {fmt.Sprintf("sau phiên bản %d không có thay đổi nào để khôi phục", id)},
-		})
-	}
-	plan := &RestorePlan{}
-	for _, it := range items {
-		d := domain.Draft{FromPath: it.FromPath, Action: domain.DraftDelete, RestoredFrom: &id, DraftedBy: actor}
-		if it.State != nil {
-			d.Action, d.ToPath, d.IsActive, d.Note = domain.DraftUpsert, it.State.ToPath, it.State.IsActive, it.State.Note
-		}
-		if err := repo.PutDraft(ctx, d); err != nil {
-			return nil, err
-		}
-		plan.Drafts = append(plan.Drafts, d)
-		if it.ChangedOutside {
-			plan.Warnings = append(plan.Warnings, it.FromPath+": đã đổi tự động hoặc bằng SQL sau phiên bản này, khôi phục sẽ ghi đè")
-		}
 	}
 	return plan, nil
 }
