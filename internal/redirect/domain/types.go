@@ -29,9 +29,12 @@ func (s Source) IsValid() bool {
 // siteHosts are treated as "this site": a full URL on them is reduced to its path.
 var siteHosts = map[string]bool{"dienmayelc.com.vn": true, "www.dienmayelc.com.vn": true}
 
-// reservedPrefixes can never be the SOURCE of a redirect: nginx consults the
-// redirect map before everything else, so redirecting one of these would hide
-// the admin panel, the API or static assets.
+// reservedPrefixes can never be the SOURCE of a redirect. This is only an early
+// warning for the admin form: the Next router (elc-temp shared/lib/routing)
+// gives way to a route or file that really exists in the build, but a path
+// under these prefixes that does not exist (/admin/x, /api/x) would still be
+// redirected, and paths under /_next/, /images/... never reach the router.
+// nginx no longer reads redirects (routing 1.6, elc-temp#69).
 var reservedPrefixes = []string{"/admin", "/api", "/_next", "/images", "/logo", "/brands", "/fonts", "/.well-known"}
 
 // MaxChainDepth bounds how far a redirect target is followed when flattening.

@@ -100,7 +100,7 @@ Mã: `internal/platform/alert` (Tracker, Notifier, kênh Zalo và Email), `inter
 1. Next chạy router ở chế độ chỉ ghi log, nginx vẫn quyết.
 2. So toàn bộ URL đã biết (`scripts/url-inventory`) và đường dẫn trong log: hai bên phải trùng, trừ khác biệt đã ghi.
 3. Bật router trong Next; nginx bỏ luật 308, 410 (giữ luật `/` cuối chung). Quay lại = trả file nginx cũ.
-4. Chạy yên một tuần rồi mới xoá `live.py`, timer.
+4. Chạy yên một tuần rồi mới xoá `live.py`, timer. (Chủ dự án bỏ hạn một tuần ngày 08/12/2026; thay bằng ma trận 0 lệch trước và sau, elc-temp#69.)
 
 ## Kiểm chứng
 - Test bảng quyết định cho từng luật.

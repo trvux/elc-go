@@ -9,7 +9,7 @@ Làm theo [CONTRIBUTING.md](CONTRIBUTING.md). Thêm:
 
 ## Định tuyến URL đã có pattern, bắt buộc tuân theo
 
-Áp dụng khi chạm tới slug, đường dẫn, redirect, 308/410, bảng `urls`, `slug_registry`, `proxy.ts`, route trong `app/`, trigger URL, nginx, `live.py`, sitemap, noindex.
+Áp dụng khi chạm tới slug, đường dẫn, redirect, 308/410, bảng `urls`, `slug_registry`, `proxy.ts`, route trong `app/`, trigger URL, nginx, sitemap, noindex.
 
 Đọc trước khi sửa: `docs/architecture/routing/` (thiết kế, ba ADR; ADR 0003 sửa một phần thiết kế). Việc theo lát và tiến độ: trvux/elc-temp#64.
 
@@ -20,4 +20,4 @@ Làm theo [CONTRIBUTING.md](CONTRIBUTING.md). Thêm:
 5. Mỗi quyết định giải thích được: header, log, trang kiểm URL.
 6. Đổi tiền tố hay route: kèm migration và redirect trong cùng thay đổi.
 
-Tới khi xong bước 1.6, `live.py` và nginx vẫn chạy thật: sửa lỗi được, không thêm tính năng. Muốn làm khác: viết ADR mới, chờ chủ dự án duyệt.
+Từ 1.6 (elc-temp#69): `live.py`, timer và map nginx đã xoá; nginx chỉ chuẩn hoá `/` cuối và www, không thêm luật URL vào nginx. Muốn làm khác: viết ADR mới, chờ chủ dự án duyệt.
