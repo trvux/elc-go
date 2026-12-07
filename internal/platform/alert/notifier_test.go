@@ -275,3 +275,27 @@ func TestNotifierKeepsOrderOnAChannelWithItsOwnBudget(t *testing.T) {
 		t.Fatalf("got %v, want hỏng then ổn", got)
 	}
 }
+
+func TestNotifierLogsEachDeliveredSendWithoutTheText(t *testing.T) {
+	broken := &fakeChannel{name: "zalo", err: errors.New("429")}
+	working := &fakeChannel{name: "email"}
+	core, logs := observer.New(zap.InfoLevel)
+	n := NewNotifier([]Channel{broken, working}, NewTracker(60*time.Second), zap.New(core))
+
+	n.Report(context.Background(), "routing.go_read", true, "Web ELC có sự cố")
+	n.Wait()
+
+	delivered := logs.FilterMessage("alert delivered").All()
+	if len(delivered) != 1 {
+		t.Fatalf("want one delivered line (email only), got %v", logs.All())
+	}
+	fields := delivered[0].ContextMap()
+	if fields["channel"] != "email" || fields["incident"] != "routing.go_read" {
+		t.Fatalf("delivered line fields: %v", fields)
+	}
+	for _, v := range fields {
+		if v == "Web ELC có sự cố" {
+			t.Fatalf("delivered line must not carry the message text: %v", fields)
+		}
+	}
+}
