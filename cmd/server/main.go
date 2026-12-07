@@ -348,7 +348,6 @@ func main() {
 	newsHandler := newspresentation.NewNewsHandler(newsRepo)
 	newspresentation.RegisterRoutes(router, newsHandler, tokenIssuer)
 
-
 	uploadHandler := uploadpresentation.NewUploadHandler(uploader, uploadinfra.NewImageCropper())
 	uploadpresentation.RegisterRoutes(router, uploadHandler, tokenIssuer)
 

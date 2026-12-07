@@ -2,7 +2,10 @@
 
 package infrastructure
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // Routing 1.9 (elc-go#45): slug_registry, its triggers and functions are gone, and the
 // database rule of 1.8 alone decides who may share a slug.
@@ -45,7 +48,7 @@ func TestProductAndProjectMaySameSlug(t *testing.T) {
 func TestProductAndBrandSameSlugStill409(t *testing.T) {
 	tx, ctx := txTest(t)
 	mustExec(t, tx, ctx, `INSERT INTO products (name, slug, status, category_id, brand_id) VALUES ('ZZ SP', 'zz-same', 'draft', (SELECT id FROM categories LIMIT 1), (SELECT id FROM brands LIMIT 1))`)
-	if msg := failsWith(t, tx, ctx, `INSERT INTO brands (name, slug) VALUES ('ZZ Hãng', 'zz-same')`); msg == "" {
-		t.Error("a brand on a product's path must be refused")
+	if msg := failsWith(t, tx, ctx, `INSERT INTO brands (name, slug) VALUES ('ZZ Hãng', 'zz-same')`); !strings.Contains(msg, "SQLSTATE 23505") {
+		t.Errorf("a brand on a product's path must fail with SQLSTATE 23505, got %q", msg)
 	}
 }

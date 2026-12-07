@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS slug_registry (
 );
 CREATE INDEX IF NOT EXISTS slug_registry_entity_idx ON slug_registry (entity_type, entity_id);
 ALTER TABLE slug_registry ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Cho phép tất cả mọi người đọc" ON slug_registry;
 CREATE POLICY "Cho phép tất cả mọi người đọc" ON slug_registry FOR SELECT USING (true);
 
 CREATE OR REPLACE FUNCTION public.check_slug_conflict(p_slug text, p_entity_id uuid, p_entity_type text)
