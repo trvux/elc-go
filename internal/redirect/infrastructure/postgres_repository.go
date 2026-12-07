@@ -17,12 +17,21 @@ import (
 
 type PostgresRepository struct {
 	pool *pgxpool.Pool
+	// db is the pool, or the transaction of a release (InRelease).
+	db   dbtx
+	inTx bool
+}
+
+type dbtx interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
 var _ domain.Repository = (*PostgresRepository)(nil)
 
 func NewPostgresRepository(pool *pgxpool.Pool) *PostgresRepository {
-	return &PostgresRepository{pool: pool}
+	return &PostgresRepository{pool: pool, db: pool}
 }
 
 const columns = `id, from_path, to_path, is_active, source, note, created_at, updated_at`
@@ -55,14 +64,14 @@ func (r *PostgresRepository) List(ctx context.Context, f domain.Filter) ([]*doma
 	clause := strings.Join(where, " AND ")
 
 	var total int
-	if err := r.pool.QueryRow(ctx, "SELECT count(*) FROM redirects WHERE "+clause, args...).Scan(&total); err != nil {
+	if err := r.db.QueryRow(ctx, "SELECT count(*) FROM redirects WHERE "+clause, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("redirect repository list count: %w", err)
 	}
 
 	args = append(args, f.Limit, f.Offset)
 	query := fmt.Sprintf("SELECT %s FROM redirects WHERE %s ORDER BY updated_at DESC, from_path ASC LIMIT $%d OFFSET $%d",
 		columns, clause, len(args)-1, len(args))
-	rows, err := r.pool.Query(ctx, query, args...)
+	rows, err := r.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("redirect repository list: %w", err)
 	}
@@ -91,7 +100,7 @@ func (r *PostgresRepository) GetByFrom(ctx context.Context, fromPath string) (*d
 }
 
 func (r *PostgresRepository) getOne(ctx context.Context, query string, arg any) (*domain.Redirect, error) {
-	item, err := scan(r.pool.QueryRow(ctx, query, arg))
+	item, err := scan(r.db.QueryRow(ctx, query, arg))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -102,7 +111,7 @@ func (r *PostgresRepository) getOne(ctx context.Context, query string, arg any) 
 }
 
 func (r *PostgresRepository) Create(ctx context.Context, d *domain.Redirect) (*domain.Redirect, error) {
-	row := r.pool.QueryRow(ctx,
+	row := r.db.QueryRow(ctx,
 		`INSERT INTO redirects (from_path, to_path, is_active, source, note) VALUES ($1, $2, $3, $4, $5) RETURNING `+columns,
 		d.FromPath(), d.ToPath(), d.IsActive(), string(d.Source()), d.Note())
 	created, err := scan(row)
@@ -117,7 +126,7 @@ func (r *PostgresRepository) Create(ctx context.Context, d *domain.Redirect) (*d
 }
 
 func (r *PostgresRepository) Update(ctx context.Context, d *domain.Redirect) (*domain.Redirect, error) {
-	row := r.pool.QueryRow(ctx,
+	row := r.db.QueryRow(ctx,
 		`UPDATE redirects SET to_path = $1, is_active = $2, note = $3, updated_at = now() WHERE id = $4 RETURNING `+columns,
 		d.ToPath(), d.IsActive(), d.Note(), d.ID())
 	updated, err := scan(row)
@@ -128,7 +137,7 @@ func (r *PostgresRepository) Update(ctx context.Context, d *domain.Redirect) (*d
 }
 
 func (r *PostgresRepository) Delete(ctx context.Context, id string) error {
-	if _, err := r.pool.Exec(ctx, "DELETE FROM redirects WHERE id = $1", id); err != nil {
+	if _, err := r.db.Exec(ctx, "DELETE FROM redirects WHERE id = $1", id); err != nil {
 		return fmt.Errorf("redirect repository delete: %w", err)
 	}
 	return nil
@@ -138,7 +147,7 @@ func (r *PostgresRepository) Repoint(ctx context.Context, oldTarget, newTarget s
 	if oldTarget == newTarget {
 		return nil
 	}
-	if _, err := r.pool.Exec(ctx,
+	if _, err := r.db.Exec(ctx,
 		"UPDATE redirects SET to_path = $2, updated_at = now() WHERE to_path = $1 AND from_path <> $2",
 		oldTarget, newTarget); err != nil {
 		return fmt.Errorf("redirect repository repoint: %w", err)
