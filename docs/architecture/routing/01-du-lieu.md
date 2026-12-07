@@ -67,7 +67,7 @@ Container chạy trên máy Mac, không phải VPS 2 CPU, nên số độ trễ 
 - `slug_registry`: slug thuộc loại nào (sản phẩm, danh mục...) để Next chọn trang cần dựng. Đợt này không đụng.
 
 ## Hệ thật
-- `live.py` chạy một lượt khoảng 0,3 giây; timer 2 phút.
+- `live.py` chạy một lượt khoảng 0,3 giây; timer 2 phút (đã xoá ở 1.6, elc-temp#69).
 - PM2 đang chạy fork (1 tiến trình), còn deploy.yml ghi cluster 2 (elc-temp#18).
 - VPS 2 CPU, 3,8 GB.
 - Bảng `urls` được trigger cập nhật; chưa có API công khai trả bảng, chưa có `LISTEN/NOTIFY`.
