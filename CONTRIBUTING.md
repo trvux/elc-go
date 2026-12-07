@@ -9,7 +9,9 @@ issue → branch → commit → PR → CI xanh → review → squash merge → d
 **Merge vào `main` là deploy lên server thật**, trừ PR chỉ đổi file `.md` hoặc thư mục `docs/`.
 
 1. **Issue.** Hai dòng: chuyện gì, xong khi nào.
-2. **Trình trước khi sửa** (ghi trong issue): code hiện chạy thế nào, khó ở đâu, định đổi gì.
+2. **Trình trước khi sửa** (ghi trong issue), độ dài theo mức rủi ro:
+   Nhỏ 1 dòng; Vừa 3–5 dòng; Lớn đủ ba ý (hiện chạy thế nào, khó ở đâu, định đổi gì) và chờ duyệt.
+   Mức Lớn: định tuyến, migration, auth, bảo mật, deploy/CI/VPS, xoá dữ liệu. Mức rủi ro không bỏ AC/TDD.
 3. **Branch** từ `main`: `feat/N-ten`, `fix/N-ten`, `docs/N-ten`, `refactor/N-ten` (N là số issue).
 4. **Commit** theo [Conventional Commits](https://www.conventionalcommits.org/): `fix(news): ...`.
 5. **PR.** Tiêu đề cũng theo Conventional Commits.
@@ -51,6 +53,7 @@ Không làm hoặc trùng thì đóng issue kèm lý do. Chỉ thêm label mới
 
 - Một việc mỗi PR, khoảng 300 dòng thay đổi trở xuống. Xoá hoặc di chuyển code thuần để PR riêng.
 - Mô tả có: thứ tự đọc file; trước, sau, vì sao; đã kiểm gì; rủi ro; `Closes #N`.
+- Issue có mục "Cần đọc" 2–3 file cho người làm tiếp.
 - **Kiểm xong mới mở PR.** CI xanh chưa đủ: phải chạy đúng thứ vừa đổi. Kiểm được mà chưa kiểm thì chưa mở.
 - Mục rủi ro **chỉ ghi thứ không thể kiểm trước merge**, kèm vì sao và sẽ kiểm bằng cách nào. Không có thì ghi "Không".
 - **Một mục tiêu trọn vẹn là một PR.** Chỉ tách khi hai phần duyệt hoặc bỏ được độc lập, hoặc quá lớn để đọc.
