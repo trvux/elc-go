@@ -264,6 +264,7 @@ func main() {
 	redirectpresentation.RegisterRoutes(router, redirectHandler, tokenIssuer)
 	redirectpresentation.RegisterURLRoutes(router, redirectpresentation.NewURLHandler(redirectRepo), tokenIssuer)
 	redirectpresentation.RegisterSitemapRoutes(router, redirectpresentation.NewSitemapHandler(redirectRepo))
+	redirectpresentation.RegisterLiveEntityRoutes(router, redirectpresentation.NewLiveEntityHandler(redirectRepo))
 	routingFeed := redirectapplication.NewRoutingFeed(redirectRepo, redirectinfra.NewListener(os.Getenv("DATABASE_URL")),
 		2*time.Second, func(err error) { log.Warn("routing feed", zap.Error(err)) })
 	routingCtx, stopRouting := context.WithCancel(context.Background())
