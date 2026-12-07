@@ -95,5 +95,8 @@ func (n *Notifier) send(ctx context.Context, channel Channel, key, text string) 
 	if err := channel.Send(ctx, text); err != nil {
 		// A failed alert is itself worth knowing, but there is nobody else to tell.
 		n.log.Warn("alert not delivered", zap.String("channel", name), zap.String("incident", key), zap.Error(err))
+		return
 	}
+	// Proof the alert went out, without asking the recipient; no text or recipient in the log.
+	n.log.Info("alert delivered", zap.String("channel", name), zap.String("incident", key))
 }
