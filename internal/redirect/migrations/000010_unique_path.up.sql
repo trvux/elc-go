@@ -1,6 +1,6 @@
 -- Routing 1.8 (trvux/elc-temp#71): the database refuses a second content row on a path.
 -- `urls` has one row per path, so the rule lives in the one function that writes it,
--- which every content trigger already calls. slug_registry stays until 1.9 (it still blocks
+-- which every content trigger already calls. slug_registry stayed until 1.9 (it still blocked
 -- the same slug under different prefixes); this adds the rule that outlives it.
 
 -- "loại "tên"" of one content row, for the error message. Dynamic SQL because the name

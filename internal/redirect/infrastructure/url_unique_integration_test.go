@@ -12,8 +12,6 @@ import (
 
 // Routing 1.8 (elc-temp#71): one path, one content row, enforced by the database.
 // Every test rolls back, so it is safe on any database, but run it on a *_test one.
-// The slug_registry triggers (still there until 1.9) would catch most pairs first, so
-// they are switched off inside the transaction to prove the new rule on its own.
 
 func txTest(t *testing.T) (pgx.Tx, context.Context) {
 	t.Helper()
@@ -24,14 +22,6 @@ func txTest(t *testing.T) (pgx.Tx, context.Context) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	for _, s := range []string{
-		`ALTER TABLE brands DISABLE TRIGGER trg_brand_slug_registry`,
-		`ALTER TABLE group_categories DISABLE TRIGGER trg_group_slug_registry`,
-	} {
-		if _, err := tx.Exec(ctx, s); err != nil {
-			t.Fatal(err)
-		}
-	}
 	return tx, ctx
 }
 

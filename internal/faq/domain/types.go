@@ -8,8 +8,8 @@ import (
 )
 
 // OwnerType names which kind of page a FAQ belongs to — the polymorphic
-// half of (owner_type, owner_id), same shape as internal/slug-registry's
-// (entity_type, entity_id) rather than one nullable FK column per owner
+// half of (owner_type, owner_id), same shape as the (entity_table, entity_id) of
+// the `urls` table rather than one nullable FK column per owner
 // kind like internal/review — see docs/rfc (mã 8823 decision, "FAQ có tập
 // owner lớn hơn reviews nhiều, mỗi loại thêm vào kiểu FK-cột-riêng là 1
 // migration"). A fixed, closed set — not free text — enforced here AND by
