@@ -27,14 +27,3 @@ func ListRedirects(ctx context.Context, repo domain.Repository, filter domain.Fi
 	}
 	return repo.List(ctx, filter)
 }
-
-func DeleteRedirect(ctx context.Context, repo domain.Repository, id string) error {
-	r, err := repo.GetByID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if r == nil {
-		return apperr.NewNotFoundError("redirect")
-	}
-	return repo.Delete(ctx, id)
-}

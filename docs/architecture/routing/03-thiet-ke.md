@@ -59,6 +59,13 @@ Trang tĩnh và đường dẫn hạ tầng **không khai tay**: lấy từ mani
 ## Nháp rồi mới đưa lên
 Redirect sửa tay vào **nháp**, xem trước kết quả, bấm đưa lên; mỗi lần đưa lên là một phiên bản, khôi phục được. Redirect tự sinh do đổi slug có hiệu lực ngay.
 
+Đã làm ở 1.7 (elc-temp#70), migration `000009_redirect_drafts_versions`, mã `internal/redirect/application/release.go`:
+- **Nháp chung** cả nhóm, bảng `redirect_drafts`, một dòng mỗi đường dẫn. `POST/PUT/DELETE /admin/redirects` chỉ ghi nháp; `urls` không đổi.
+- **Đưa lên** (`POST /admin/redirects/draft/publish`): một transaction, khoá advisory, áp từng dòng nháp qua đúng luật cũ (không chuỗi, không vòng, trỏ lại), một dòng lỗi thì huỷ cả lần. Thành phiên bản số tiếp theo (`redirect_versions`, không nhảy số).
+- **Xem trước** (`.../draft/preview`): chạy y hệt rồi rollback, trả các thay đổi sẽ xảy ra.
+- **Lịch sử**: trigger trên `redirects` ghi `redirect_history` (trước, sau, ai, phiên bản) cho mọi đường ghi. Không qua đưa lên thì người là `auto:slug` (trigger đổi slug) hoặc `sql`.
+- **Khôi phục phiên bản N** (`POST .../versions/{n}/restore`): các đường dẫn mà phiên bản sau N đã đổi được đưa về trạng thái lúc N, vào nháp, rồi đưa lên như thường. Redirect không phiên bản nào đụng tới sau N (vd đổi slug) để nguyên; đường dẫn bị đổi ngoài phiên bản sau N thì báo cảnh báo. Nháp phải trống mới khôi phục được.
+
 ## Khi hỏng
 | Hỏng | Xử lý |
 |---|---|
@@ -93,8 +100,8 @@ Mã: `internal/platform/alert` (Tracker, Notifier, kênh Zalo và Email), `inter
 | Header `x-elc-route` | quyết định và phiên bản, để xem bằng curl |
 | Log, bộ đếm | số 308, 410; đường dẫn 410 nhiều nhất |
 | Cảnh báo | bảng cũ quá 1 phút, bảng bị từ chối (qua `next_stale`), Go chết (xem mục Cảnh báo) |
-| Lịch sử, khôi phục redirect | ai đổi gì, quay lại bản trước. Làm sau cùng |
-| Nháp rồi mới đưa lên (kiểu Vercel) | có, làm cùng lịch sử |
+| Lịch sử, khôi phục redirect | ai đổi gì, quay lại bản trước (1.7) |
+| Nháp rồi mới đưa lên (kiểu Vercel) | có (1.7), xem mục "Nháp rồi mới đưa lên" |
 
 ## Chuyển đổi không gián đoạn
 1. Next chạy router ở chế độ chỉ ghi log, nginx vẫn quyết.

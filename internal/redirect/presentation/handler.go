@@ -14,10 +14,10 @@ import (
 )
 
 type Handler struct {
-	repo domain.Repository
+	repo domain.ReleaseRepository
 }
 
-func NewHandler(repo domain.Repository) *Handler { return &Handler{repo: repo} }
+func NewHandler(repo domain.ReleaseRepository) *Handler { return &Handler{repo: repo} }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -38,42 +38,57 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, http.StatusOK, listResponse{Items: out, Total: total})
 }
 
+// Create, Update and Delete write to the draft (routing 1.7): nothing changes for
+// visitors until the draft is published.
 func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
+	who, ok := actor(w, r)
+	if !ok {
+		return
+	}
 	var req createRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
 		return
 	}
-	created, err := application.CreateRedirect(r.Context(), h.repo, domain.CreateRedirectInput{
+	d, err := application.DraftCreate(r.Context(), h.repo, who, domain.CreateRedirectInput{
 		FromPath: req.FromPath, ToPath: req.ToPath, Note: req.Note,
 	})
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}
-	httpserver.WriteJSON(w, http.StatusCreated, toResponse(created))
+	httpserver.WriteJSON(w, http.StatusAccepted, toDraftResponse(*d))
 }
 
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
+	who, ok := actor(w, r)
+	if !ok {
+		return
+	}
 	var req updateRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
 		return
 	}
-	updated, err := application.UpdateRedirect(r.Context(), h.repo, domain.UpdateRedirectInput{
+	d, err := application.DraftUpdate(r.Context(), h.repo, who, domain.UpdateRedirectInput{
 		ID: chi.URLParam(r, "id"), ToPath: req.ToPath, Note: req.Note, IsActive: req.IsActive,
 	})
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}
-	httpserver.WriteJSON(w, http.StatusOK, toResponse(updated))
+	httpserver.WriteJSON(w, http.StatusAccepted, toDraftResponse(*d))
 }
 
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
-	if err := application.DeleteRedirect(r.Context(), h.repo, chi.URLParam(r, "id")); err != nil {
+	who, ok := actor(w, r)
+	if !ok {
+		return
+	}
+	d, err := application.DraftDelete(r.Context(), h.repo, who, chi.URLParam(r, "id"))
+	if err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	httpserver.WriteJSON(w, http.StatusAccepted, toDraftResponse(*d))
 }

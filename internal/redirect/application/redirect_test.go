@@ -121,17 +121,6 @@ func TestUpdateRedirect_RejectsLoopAndMissing(t *testing.T) {
 	}
 }
 
-func TestDeleteRedirect(t *testing.T) {
-	repo := newFakeRepository()
-	a := create(t, repo, "/a", "/b")
-	if err := DeleteRedirect(context.Background(), repo, a.ID()); err != nil {
-		t.Fatal(err)
-	}
-	if err := DeleteRedirect(context.Background(), repo, a.ID()); err == nil {
-		t.Error("deleting twice should report not-found")
-	}
-}
-
 func TestListRedirects_ClampsPaging(t *testing.T) {
 	repo := newFakeRepository()
 	if _, _, err := ListRedirects(context.Background(), repo, domain.Filter{Limit: 100000, Offset: -5}); err != nil {
