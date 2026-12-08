@@ -60,6 +60,12 @@ func (s *stubRepo) GetByIDs(_ context.Context, ids []string) ([]*domain.ProductW
 	return out, nil
 }
 
+// PendingRevisionProductIDs: no revisions in these fixtures (#95 tests use
+// revisionRepo).
+func (s *stubRepo) PendingRevisionProductIDs(context.Context, []string) (map[string]bool, error) {
+	return map[string]bool{}, nil
+}
+
 type fakeVerifier struct{}
 
 func (fakeVerifier) Verify(token string) (httpserver.Claims, error) {

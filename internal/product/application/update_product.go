@@ -17,6 +17,26 @@ func UpdateProduct(ctx context.Context, repo domain.ProductRepository, attribute
 	if existing == nil {
 		return nil, apperr.NewNotFoundError("product")
 	}
+	u, err := prepareUpdate(ctx, attributeRepo, existing, input)
+	if err != nil {
+		return nil, err
+	}
+	return repo.Update(ctx, u.product, u.options, u.variants, u.attributeValues)
+}
+
+// preparedUpdate is an edit applied to an in-memory product and fully
+// validated, not yet written — so the same checks serve a direct save, a
+// revision waiting for review (#95), and applying that revision later.
+type preparedUpdate struct {
+	product         *domain.Product
+	options         *[]domain.ProductOptionInput
+	variants        *[]domain.ProductVariantInput
+	attributeValues *[]domain.ProductAttributeValueInput
+}
+
+// prepareUpdate mutates existing.Product; callers that must not change the
+// live product only persist the result through a revision.
+func prepareUpdate(ctx context.Context, attributeRepo attributedomain.AttributeDefinitionRepository, existing *domain.ProductWithRelations, input domain.UpdateProductInput) (*preparedUpdate, error) {
 	product := existing.Product
 
 	if input.CategoryID != nil {
@@ -100,5 +120,5 @@ func UpdateProduct(ctx context.Context, repo domain.ProductRepository, attribute
 		return nil, err
 	}
 
-	return repo.Update(ctx, product, input.Options, variants, input.AttributeValues)
+	return &preparedUpdate{product: product, options: input.Options, variants: variants, attributeValues: input.AttributeValues}, nil
 }

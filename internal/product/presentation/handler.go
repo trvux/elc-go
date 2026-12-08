@@ -2,6 +2,7 @@ package presentation
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -58,6 +59,10 @@ func parseProductFilter(r *http.Request) (domain.ProductFilter, error) {
 		}
 		filter.IsFeatured = &b
 	}
+	// pending_revision=true: only products with an edit waiting for review
+	// (#95). Staff only — publicFilter clears it for visitors.
+	filter.PendingRevision = q.Get("pending_revision") == "true"
+
 	if v := q.Get("status"); v != "" {
 		status := domain.ProductStatus(v)
 		if !status.IsValid() {
@@ -164,6 +169,7 @@ func publicFilter(filter domain.ProductFilter) domain.ProductFilter {
 	published := domain.ProductStatusPublished
 	filter.Status = &published
 	filter.IncludeDeleted = false
+	filter.PendingRevision = false
 	return filter
 }
 
@@ -201,7 +207,12 @@ func (h *ProductHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpserver.WriteJSON(w, http.StatusOK, toProductListResponse(result))
+	resp := toProductListResponse(result)
+	if err := h.withPendingFlags(r, resp.Data); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, resp)
 }
 
 func (h *ProductHandler) Count(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +248,12 @@ func (h *ProductHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpserver.WriteJSON(w, http.StatusOK, toProductResponse(p))
+	resp := []productResponse{toProductResponse(p)}
+	if err := h.withPendingFlags(r, resp); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, resp[0])
 }
 
 func (h *ProductHandler) GetBySlug(w http.ResponseWriter, r *http.Request) {
@@ -312,16 +328,49 @@ func (h *ProductHandler) Create(w http.ResponseWriter, r *http.Request) {
 	httpserver.WriteJSON(w, http.StatusCreated, toPlainProductResponse(p))
 }
 
+// Update is PUT /products/{id}. An employee (no content:publish) editing a
+// published or archived product gets 202 with a revision waiting for review —
+// the live product is unchanged (#95). Everyone else gets 200 and the edit is
+// live at once.
 func (h *ProductHandler) Update(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	var req updateProductRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	payload, err := io.ReadAll(r.Body)
+	if err != nil {
+		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
+		return
+	}
+	input, err := decodeUpdatePayload(id, payload)
+	if err != nil {
 		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
 		return
 	}
 
-	input := domain.UpdateProductInput{
+	userID, _ := httpserver.UserIDFromContext(r.Context())
+	role, _ := httpserver.RoleFromContext(r.Context())
+	editor := application.Editor{UserID: userID, CanPublish: authdomain.CanPublishContent(role)}
+
+	p, rev, err := application.EditProduct(r.Context(), h.repo, h.attributeRepo, input, payload, editor)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	if rev != nil {
+		httpserver.WriteJSON(w, http.StatusAccepted, toRevisionResponse(rev))
+		return
+	}
+
+	httpserver.WriteJSON(w, http.StatusOK, toPlainProductResponse(p))
+}
+
+// decodeUpdatePayload reads a PUT body — sent now, or stored in a revision
+// and replayed on approve — into an update input.
+func decodeUpdatePayload(id string, payload json.RawMessage) (domain.UpdateProductInput, error) {
+	var req updateProductRequest
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return domain.UpdateProductInput{}, err
+	}
+	return domain.UpdateProductInput{
 		ID:         id,
 		CategoryID: req.CategoryID, BrandID: req.BrandID,
 		Name: req.Name, NameAlign: req.NameAlign, Slug: req.Slug,
@@ -334,15 +383,70 @@ func (h *ProductHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Options:         toProductOptionInputListPtr(req.Options),
 		Variants:        toProductVariantInputListPtr(req.Variants),
 		AttributeValues: toAttributeValueInputListPtr(req.AttributeValues),
-	}
+	}, nil
+}
 
-	p, err := application.UpdateProduct(r.Context(), h.repo, h.attributeRepo, input)
+func (h *ProductHandler) GetRevision(w http.ResponseWriter, r *http.Request) {
+	rev, err := application.GetOpenRevision(r.Context(), h.repo, chi.URLParam(r, "id"))
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
 	}
+	httpserver.WriteJSON(w, http.StatusOK, toRevisionResponse(rev))
+}
 
+func (h *ProductHandler) DiscardRevision(w http.ResponseWriter, r *http.Request) {
+	if err := application.DiscardRevision(r.Context(), h.repo, chi.URLParam(r, "id")); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *ProductHandler) ApproveRevision(w http.ResponseWriter, r *http.Request) {
+	userID, _ := httpserver.UserIDFromContext(r.Context())
+	p, err := application.ApproveRevision(r.Context(), h.repo, h.attributeRepo, chi.URLParam(r, "id"), userID, decodeUpdatePayload)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
 	httpserver.WriteJSON(w, http.StatusOK, toPlainProductResponse(p))
+}
+
+func (h *ProductHandler) RejectRevision(w http.ResponseWriter, r *http.Request) {
+	var req rejectProductRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
+		return
+	}
+	userID, _ := httpserver.UserIDFromContext(r.Context())
+	rej, err := application.RejectRevision(r.Context(), h.repo, chi.URLParam(r, "id"), req.Reason, userID)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	httpserver.WriteJSON(w, http.StatusOK, toRejectionResponse(rej))
+}
+
+// withPendingFlags sets has_pending_revision on staff responses (the admin
+// "Chờ duyệt" list); visitors never see the field.
+func (h *ProductHandler) withPendingFlags(r *http.Request, out []productResponse) error {
+	if !isStaff(r) || len(out) == 0 {
+		return nil
+	}
+	ids := make([]string, len(out))
+	for i := range out {
+		ids[i] = out[i].ID
+	}
+	pending, err := h.repo.PendingRevisionProductIDs(r.Context(), ids)
+	if err != nil {
+		return err
+	}
+	for i := range out {
+		v := pending[out[i].ID]
+		out[i].HasPendingRevision = &v
+	}
+	return nil
 }
 
 // rejectProductRequest carries the owner/admin's feedback when sending a

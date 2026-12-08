@@ -52,6 +52,25 @@ type ProductRepository interface {
 	RecordRejection(ctx context.Context, product *Product, rejection Rejection) (*Product, error)
 	// ListRejections returns a product's rejection history, newest first.
 	ListRejections(ctx context.Context, productID string) ([]Rejection, error)
+
+	// Revisions (#95) — see Revision.
+	// GetOpenRevision returns the product's pending or rejected revision,
+	// nil when there is none.
+	GetOpenRevision(ctx context.Context, productID string) (*Revision, error)
+	// SaveOpenRevision creates the product's open revision, or overwrites
+	// the existing one (payload, author, time) and makes it pending again.
+	SaveOpenRevision(ctx context.Context, revision *Revision) (*Revision, error)
+	// DeleteOpenRevision marks the open revision discarded (kept for the
+	// history it may be linked to); false if there was none.
+	DeleteOpenRevision(ctx context.Context, productID string) (bool, error)
+	// ApplyRevision writes product exactly like Update and marks the
+	// revision applied, in one transaction.
+	ApplyRevision(ctx context.Context, product *Product, options *[]ProductOptionInput, variants *[]ProductVariantInput, attributeValues *[]ProductAttributeValueInput, revisionID string, decidedBy *string) (*Product, error)
+	// RejectRevision marks the revision rejected and appends rejection to
+	// the history, in one transaction. The product itself is not touched.
+	RejectRevision(ctx context.Context, revisionID string, rejection Rejection) error
+	// PendingRevisionProductIDs reports which of ids have a pending revision.
+	PendingRevisionProductIDs(ctx context.Context, ids []string) (map[string]bool, error)
 }
 
 // CatalogPageRepository manages the single product_catalog_page row —
