@@ -802,3 +802,59 @@ func derefInt(i *int) int {
 	}
 	return *i
 }
+
+// RecordRejection writes the rejected product's status/rejection_reason and
+// appends the history row in one transaction (#96). Only those columns
+// change — a rejection never touches content — and the status change still
+// fires the urls trigger like any other update.
+func (r *PostgresProductRepository) RecordRejection(ctx context.Context, product *domain.Product, rejection domain.Rejection) (*domain.Product, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("product repository recordRejection (begin tx): %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	row := tx.QueryRow(ctx, `
+		UPDATE products SET status = $1, rejection_reason = $2
+		WHERE id = $3
+		RETURNING `+plainProductColumns,
+		string(product.Status()), product.RejectionReason(), product.ID())
+	updated, err := scanProduct(row)
+	if err != nil {
+		return nil, fmt.Errorf("product repository recordRejection: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO product_rejections (product_id, revision_id, reason, rejected_by, rejected_at)
+		VALUES ($1, $2, $3, $4, $5)`,
+		rejection.ProductID, rejection.RevisionID, rejection.Reason, rejection.RejectedBy, rejection.RejectedAt); err != nil {
+		return nil, fmt.Errorf("product repository recordRejection (history): %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("product repository recordRejection (commit): %w", err)
+	}
+	return updated, nil
+}
+
+func (r *PostgresProductRepository) ListRejections(ctx context.Context, productID string) ([]domain.Rejection, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT id, product_id, revision_id, reason, rejected_by, rejected_at
+		FROM product_rejections
+		WHERE product_id = $1
+		ORDER BY rejected_at DESC, id`, productID)
+	if err != nil {
+		return nil, fmt.Errorf("product repository listRejections: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.Rejection{}
+	for rows.Next() {
+		var rej domain.Rejection
+		if err := rows.Scan(&rej.ID, &rej.ProductID, &rej.RevisionID, &rej.Reason, &rej.RejectedBy, &rej.RejectedAt); err != nil {
+			return nil, fmt.Errorf("product repository listRejections (scan): %w", err)
+		}
+		out = append(out, rej)
+	}
+	return out, rows.Err()
+}

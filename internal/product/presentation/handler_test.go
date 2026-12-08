@@ -212,3 +212,58 @@ func TestStaffAndAdminKeepFullControl(t *testing.T) {
 		}
 	}
 }
+
+// rejectionStub adds the #96 history calls on top of stubRepo.
+type rejectionStub struct {
+	*stubRepo
+	recorded []domain.Rejection
+}
+
+func (s *rejectionStub) RecordRejection(_ context.Context, p *domain.Product, r domain.Rejection) (*domain.Product, error) {
+	s.recorded = append(s.recorded, r)
+	return p, nil
+}
+func (s *rejectionStub) ListRejections(_ context.Context, productID string) ([]domain.Rejection, error) {
+	var out []domain.Rejection
+	for i := len(s.recorded) - 1; i >= 0; i-- {
+		if s.recorded[i].ProductID == productID {
+			out = append(out, s.recorded[i])
+		}
+	}
+	return out, nil
+}
+
+func TestRejectRecordsWhoRejected(t *testing.T) {
+	base, by := fixture(t)
+	repo := &rejectionStub{stubRepo: base}
+	r := chi.NewRouter()
+	RegisterRoutes(r, NewProductHandler(repo, nil), fakeVerifier{})
+	p := by[domain.ProductStatusProposed]
+
+	if rec := do(t, r, "POST", "/products/"+p.ID()+"/reject", `{"reason":"thiếu ảnh"}`, "admin"); rec.Code != http.StatusOK {
+		t.Fatalf("admin reject: want 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	if len(repo.recorded) != 1 || repo.recorded[0].RejectedBy == nil || *repo.recorded[0].RejectedBy != "u2" {
+		t.Fatalf("want one history row by u2, got %+v", repo.recorded)
+	}
+
+	path := "/products/" + p.ID() + "/rejections"
+	if rec := do(t, r, "GET", path, "", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("visitor history: want 401, got %d", rec.Code)
+	}
+	if rec := do(t, r, "GET", path, "", "no-perm"); rec.Code != http.StatusForbidden {
+		t.Errorf("no-perm history: want 403, got %d", rec.Code)
+	}
+	rec := do(t, r, "GET", path, "", "staff")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("staff history: want 200, got %d", rec.Code)
+	}
+	for _, want := range []string{`"reason":"thiếu ảnh"`, `"rejected_by":"u2"`, `"revision_id":null`, `"rejected_at"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("history body missing %s: %s", want, rec.Body.String())
+		}
+	}
+	if rec := do(t, r, "GET", "/products/missing/rejections", "", "staff"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown product history: want 404, got %d", rec.Code)
+	}
+}

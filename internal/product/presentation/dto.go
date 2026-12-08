@@ -564,3 +564,19 @@ type updateProductRequest struct {
 type byIDsRequest struct {
 	IDs []string `json:"ids"`
 }
+
+type rejectionResponse struct {
+	ID         string    `json:"id"`
+	ProductID  string    `json:"product_id"`
+	RevisionID *string   `json:"revision_id"`
+	Reason     string    `json:"reason"`
+	RejectedBy *string   `json:"rejected_by"`
+	RejectedAt time.Time `json:"rejected_at"`
+}
+
+func toRejectionResponse(r domain.Rejection) rejectionResponse {
+	return rejectionResponse{
+		ID: r.ID, ProductID: r.ProductID, RevisionID: r.RevisionID,
+		Reason: r.Reason, RejectedBy: r.RejectedBy, RejectedAt: r.RejectedAt,
+	}
+}
