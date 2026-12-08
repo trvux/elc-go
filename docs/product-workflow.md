@@ -115,11 +115,11 @@ sequenceDiagram
 
 Nguồn: `OptionalAuth` routes.go:14-23; `isStaff` handler.go:155; `publicFilter` handler.go:163; `visibleTo` handler.go:172; áp dụng handler.go:194, 214, 235, 251, 272-280. Facet, total, search dùng chung filter nên cùng bị ép. Lý do chọn handler thay vì repo: repo không biết ai đang hỏi; quy tắc "ai thấy gì" nằm một chỗ cạnh `isStaff`; hằng trạng thái chỉ ở `domain.ProductStatusPublished`. Test: `internal/product/presentation/handler_test.go`. Nhân viên (`content:write`) và admin vẫn thấy mọi trạng thái.
 
-Chỗ khác đã kiểm: `capacity_siblings` tự lọc published (infrastructure/capacity_sibling_repository.go:57); sitemap và noindex đi qua `urls.status='live'` (redirect/infrastructure/sitemap_repository.go:62-72); số đếm contentvar và recently-viewed đã thêm lọc published trong #93.
+Chỗ khác đã kiểm: `capacity_siblings` tự lọc published (infrastructure/capacity_sibling_repository.go:57); sitemap và noindex đi qua `urls.status='live'` (redirect/infrastructure/sitemap_repository.go:58-63); số đếm contentvar và recently-viewed đã thêm lọc published trong #93.
 
 ## c. Điểm đã biết (chỉ ghi, chưa sửa)
 
 1. **Sửa sản phẩm đang `published` lên website ngay, không qua duyệt.** `UpdateProduct` không kiểm trạng thái (application/update_product.go:14-103), route `PUT` chỉ cần `content:write` (routes.go:29), và `repo.Update` ghi thẳng vào dòng sản phẩm (postgres_repository.go:528). Dòng `urls` vẫn `live` vì trạng thái không đổi.
 2. **`rejection_reason`: code Go không xoá khi gửi lại duyệt.** `Reject` đặt lý do (types.go:379-387); `SubmitForReview` không đụng tới (types.go:352-361), `PUT` cũng không; chỉ `Approve` xoá (types.go:364-372). Nên sau khi gửi lại, API vẫn trả `rejection_reason` cho tới khi duyệt. Nếu giao diện không hiện lý do sau khi gửi lại thì là do giao diện ẩn (`elc-temp/modules/catalog/presentation/components/product-editor.tsx:527`, điều kiện hiển thị chưa kiểm). Điều này khác với mô tả ban đầu "mất sau khi gửi lại".
-3. **`PUT` tạo lại id biến thể mỗi lần lưu.** Khi payload có `variants`, repo xoá cả cây rồi chèn lại (postgres_repository.go:572-583; variant_repository.go:278-282), nên `product_variants.id` đổi. Ghi chú trong code: chưa có module đơn hàng hay giá bám vào id này (postgres_repository.go:~571).
+3. **`PUT` tạo lại id biến thể mỗi lần lưu.** Khi payload có `variants`, repo xoá cả cây rồi chèn lại (postgres_repository.go:572-583; variant_repository.go:278-282), nên `product_variants.id` đổi. Ghi chú trong code: chưa có module đơn hàng hay giá bám vào id này (postgres_repository.go:565-572).
 4. Xoá mềm và restore không đổi `status` (postgres_repository.go:624-638): sản phẩm `published` bị xoá rồi restore quay lại `published` ngay.
