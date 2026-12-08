@@ -9,7 +9,7 @@ stateDiagram-v2
     [*] --> draft: tạo mới (POST /products)
     draft --> proposed: submit
     proposed --> published: approve
-    proposed --> draft: reject (ghi rejection_reason)
+    proposed --> draft: reject (ghi rejection_reason + một dòng product_rejections)
     published --> archived: archive
     archived --> published: unarchive (không qua duyệt lại)
 
@@ -27,6 +27,7 @@ stateDiagram-v2
 | Gửi duyệt `draft → proposed` | `POST /{id}/submit` | `content:write` | user, admin, super_admin | routes.go:31; types.go:352 |
 | Duyệt `proposed → published` | `POST /{id}/approve` | `content:publish` | admin, super_admin | routes.go:36-37; types.go:364 |
 | Từ chối `proposed → draft` | `POST /{id}/reject` | `content:publish` | admin, super_admin | routes.go:38; types.go:379 |
+| Lịch sử trả về (mới nhất trước) | `GET /{id}/rejections` | `content:write` | user, admin, super_admin | routes.go:32; reject_product.go |
 | Ngừng bán `published → archived` | `POST /{id}/archive` | `content:publish` | admin, super_admin | routes.go:39; types.go:393 |
 | Bán lại `archived → published` | `POST /{id}/unarchive` | `content:publish` | admin, super_admin | routes.go:40; types.go:407 |
 | Xoá mềm | `DELETE /{id}` | `content:delete` | admin, super_admin | routes.go:44-46; postgres_repository.go:624 |
@@ -66,9 +67,11 @@ sequenceDiagram
         DB->>U: trigger: dòng /san-pham/slug thành live
     else từ chối
         QT->>API: POST /{id}/reject {reason}
-        API->>DB: status=draft, rejection_reason=reason
+        API->>DB: một transaction: status=draft, rejection_reason=reason,<br/>INSERT product_rejections (ai, lúc nào, lý do)
     end
 ```
+
+Lịch sử trả về (#96): mỗi lần trả về thêm một dòng `product_rejections` (`rejected_by` = người trả về, `revision_id` null khi trả về bản gốc). Duyệt không xoá dòng nào; `rejection_reason` trên `products` vẫn giữ lý do mới nhất và bị xoá khi duyệt, giữ một bản phát hành rồi bỏ. Dòng backfill từ `rejection_reason` cũ có `rejected_by` null (product/migrations/000025_product_rejections.up.sql).
 
 Nguồn: types.go:364-390; trạng thái `urls`: `published` của sản phẩm là `status = 'published'` (redirect/migrations/000003_url_ledger.up.sql:38), `live` khi chưa xoá và published, `draft` khi chưa xoá nhưng chưa published (redirect/migrations/000010_unique_path.up.sql:90-96); trigger theo cột `status` của `products` (000003:132).
 

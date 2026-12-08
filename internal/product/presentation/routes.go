@@ -29,6 +29,7 @@ func RegisterRoutes(r chi.Router, h *ProductHandler, verifier httpserver.TokenVe
 			r.Put("/{id}", h.Update)
 			r.Post("/{id}/restore", h.Restore)
 			r.Post("/{id}/submit", h.SubmitForReview)
+			r.Get("/{id}/rejections", h.Rejections)
 		})
 
 		r.Group(func(r chi.Router) {

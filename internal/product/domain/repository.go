@@ -46,6 +46,12 @@ type ProductRepository interface {
 	Update(ctx context.Context, product *Product, options *[]ProductOptionInput, variants *[]ProductVariantInput, attributeValues *[]ProductAttributeValueInput) (*Product, error)
 	SoftDelete(ctx context.Context, id string) error
 	Restore(ctx context.Context, id string) error
+	// RecordRejection saves product's new status/rejection_reason (after
+	// Product.Reject) and appends rejection to its history in one
+	// transaction, so a rejection is never applied without its history row.
+	RecordRejection(ctx context.Context, product *Product, rejection Rejection) (*Product, error)
+	// ListRejections returns a product's rejection history, newest first.
+	ListRejections(ctx context.Context, productID string) ([]Rejection, error)
 }
 
 // CatalogPageRepository manages the single product_catalog_page row —

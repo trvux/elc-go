@@ -384,7 +384,8 @@ func (h *ProductHandler) Reject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	p, err := application.RejectProduct(r.Context(), h.repo, id, req.Reason)
+	userID, _ := httpserver.UserIDFromContext(r.Context())
+	p, err := application.RejectProduct(r.Context(), h.repo, id, req.Reason, userID)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
@@ -437,4 +438,21 @@ func (h *ProductHandler) Restore(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// Rejections lists a product's rejection history, newest first (#96).
+func (h *ProductHandler) Rejections(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "id")
+
+	rows, err := application.ListProductRejections(r.Context(), h.repo, id)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+
+	out := make([]rejectionResponse, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toRejectionResponse(row))
+	}
+	httpserver.WriteJSON(w, http.StatusOK, out)
 }

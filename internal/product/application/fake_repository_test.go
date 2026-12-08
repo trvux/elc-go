@@ -52,7 +52,8 @@ func (r *fakeAttributeDefinitionRepository) GetApplicableForCategory(ctx context
 }
 
 type fakeProductRepository struct {
-	items map[string]*domain.Product
+	items      map[string]*domain.Product
+	rejections []domain.Rejection
 }
 
 func newFakeProductRepository() *fakeProductRepository {
@@ -167,4 +168,21 @@ func (r *fakeProductRepository) Restore(ctx context.Context, id string) error {
 	}
 	p.Restore()
 	return nil
+}
+
+func (r *fakeProductRepository) RecordRejection(ctx context.Context, product *domain.Product, rejection domain.Rejection) (*domain.Product, error) {
+	r.items[product.ID()] = product
+	rejection.ID = fmt.Sprintf("rej-%d", len(r.rejections)+1)
+	r.rejections = append(r.rejections, rejection)
+	return product, nil
+}
+
+func (r *fakeProductRepository) ListRejections(ctx context.Context, productID string) ([]domain.Rejection, error) {
+	var out []domain.Rejection
+	for i := len(r.rejections) - 1; i >= 0; i-- {
+		if r.rejections[i].ProductID == productID {
+			out = append(out, r.rejections[i])
+		}
+	}
+	return out, nil
 }
