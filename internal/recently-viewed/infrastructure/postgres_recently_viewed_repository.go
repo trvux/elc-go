@@ -53,7 +53,7 @@ func (r *PostgresRecentlyViewedRepository) List(ctx context.Context, visitorID s
 		SELECT ri.id, ri.visitor_id, ri.product_id, ri.viewed_at,
 		       p.id, p.name, p.slug, p.images, p.display_price
 		FROM recently_viewed_items ri
-		JOIN products p ON p.id = ri.product_id AND p.deleted_at IS NULL
+		JOIN products p ON p.id = ri.product_id AND p.deleted_at IS NULL AND p.status = 'published'
 		WHERE ri.visitor_id = $1
 		ORDER BY ri.viewed_at DESC
 		LIMIT 20`
