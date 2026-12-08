@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	attributedomain "github.com/trvux/elc-go/internal/attribute/domain"
+	authdomain "github.com/trvux/elc-go/internal/auth/domain"
 	"github.com/trvux/elc-go/internal/platform/apperr"
 	"github.com/trvux/elc-go/internal/platform/httpserver"
 	"github.com/trvux/elc-go/internal/product/application"
@@ -148,6 +149,30 @@ func parseProductFilter(r *http.Request) (domain.ProductFilter, error) {
 	return filter, nil
 }
 
+// isStaff reports whether the request carries a valid token whose role may
+// write content (see httpserver.OptionalAuth on the read routes). Everyone
+// else is a visitor.
+func isStaff(r *http.Request) bool {
+	role, _ := httpserver.RoleFromContext(r.Context())
+	return authdomain.CanWriteContent(role)
+}
+
+// publicFilter pins a visitor's query to published, non-deleted rows no matter
+// what the query string asked for. Because list, count, facets, total and
+// search all read the same filter, pinning it here covers all of them.
+func publicFilter(filter domain.ProductFilter) domain.ProductFilter {
+	published := domain.ProductStatusPublished
+	filter.Status = &published
+	filter.IncludeDeleted = false
+	return filter
+}
+
+// visibleTo hides a product from visitors unless it is published: they get
+// "not found", never "forbidden", so the product's existence is not revealed.
+func visibleTo(r *http.Request, p *domain.ProductWithRelations) bool {
+	return p != nil && (isStaff(r) || p.Status() == domain.ProductStatusPublished)
+}
+
 func splitNonEmpty(s string) []string {
 	parts := strings.Split(s, ",")
 	result := make([]string, 0, len(parts))
@@ -166,6 +191,10 @@ func (h *ProductHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !isStaff(r) {
+		filter = publicFilter(filter)
+	}
+
 	result, err := application.ListProducts(r.Context(), h.repo, filter)
 	if err != nil {
 		httpserver.WriteError(w, err)
@@ -180,6 +209,10 @@ func (h *ProductHandler) Count(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpserver.WriteError(w, apperr.NewValidationError("invalid query params", nil))
 		return
+	}
+
+	if !isStaff(r) {
+		filter = publicFilter(filter)
 	}
 
 	count, err := application.CountProducts(r.Context(), h.repo, filter)
@@ -199,7 +232,7 @@ func (h *ProductHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, err)
 		return
 	}
-	if p == nil {
+	if !visibleTo(r, p) {
 		httpserver.WriteError(w, apperr.NewNotFoundError("product"))
 		return
 	}
@@ -215,7 +248,7 @@ func (h *ProductHandler) GetBySlug(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, err)
 		return
 	}
-	if p == nil {
+	if !visibleTo(r, p) {
 		httpserver.WriteError(w, apperr.NewNotFoundError("product"))
 		return
 	}
@@ -234,6 +267,16 @@ func (h *ProductHandler) GetByIDsBatch(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
+	}
+
+	if !isStaff(r) {
+		visible := products[:0:0]
+		for _, p := range products {
+			if visibleTo(r, p) {
+				visible = append(visible, p)
+			}
+		}
+		products = visible
 	}
 
 	httpserver.WriteJSON(w, http.StatusOK, toProductResponseList(products))

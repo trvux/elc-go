@@ -9,13 +9,18 @@ import (
 
 func RegisterRoutes(r chi.Router, h *ProductHandler, verifier httpserver.TokenVerifier) {
 	r.Route("/products", func(r chi.Router) {
-		r.Get("/", h.List)
-		r.Get("/count", h.Count)
-		// POST but read-only (batch fetch by a body-carried ID list) — the
-		// public site uses this too, so it stays open.
-		r.Post("/by-ids", h.GetByIDsBatch)
-		r.Get("/slug/{slug}", h.GetBySlug)
-		r.Get("/{id}", h.GetByID)
+		// Public reads, but what they return depends on who asks: visitors see
+		// published products only, staff (content:write) see every status.
+		r.Group(func(r chi.Router) {
+			r.Use(httpserver.OptionalAuth(verifier))
+			r.Get("/", h.List)
+			r.Get("/count", h.Count)
+			// POST but read-only (batch fetch by a body-carried ID list) — the
+			// public site uses this too, so it stays open.
+			r.Post("/by-ids", h.GetByIDsBatch)
+			r.Get("/slug/{slug}", h.GetBySlug)
+			r.Get("/{id}", h.GetByID)
+		})
 
 		r.Group(func(r chi.Router) {
 			r.Use(httpserver.RequireAuth(verifier))

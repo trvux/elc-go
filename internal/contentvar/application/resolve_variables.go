@@ -73,7 +73,9 @@ func (s *Resolver) Resolve(ctx context.Context, requests []domain.VariableReques
 		scopeKey := fmt.Sprintf("%v|%s|%s:%s", categorySlugs, brandID, req.Filter.AttributeCode, req.Filter.AttributeValue)
 		scope, ok := scopes[scopeKey]
 		if !ok {
-			filter := productdomain.ProductFilter{CategorySlugs: categorySlugs}
+			// Public pages render these numbers: count published products only.
+			published := productdomain.ProductStatusPublished
+			filter := productdomain.ProductFilter{CategorySlugs: categorySlugs, Status: &published}
 			if brandID != "" {
 				filter.BrandID = &brandID
 			}
