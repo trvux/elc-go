@@ -45,15 +45,18 @@ func TestPostgresProductRepository_Revisions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overwrite: %v", err)
 	}
-	if second.ID != first.ID || second.Status != domain.RevisionPending {
+	if second.ID != first.ID || second.Status != domain.RevisionPending || second.Version != first.Version+1 {
 		t.Fatalf("want same open revision overwritten, got %s vs %s (%s)", first.ID, second.ID, second.Status)
 	}
 
 	rej := domain.NewRejection(id, &second.ID, "it-95 sai", &staff)
-	if err := repo.RejectRevision(ctx, second.ID, rej); err != nil {
+	if err := repo.RejectRevision(ctx, second.ID, first.Version, rej); err == nil {
+		t.Error("rejecting a stale version must fail")
+	}
+	if err := repo.RejectRevision(ctx, second.ID, second.Version, rej); err != nil {
 		t.Fatalf("reject: %v", err)
 	}
-	if err := repo.RejectRevision(ctx, second.ID, rej); err == nil {
+	if err := repo.RejectRevision(ctx, second.ID, second.Version, rej); err == nil {
 		t.Error("rejecting a non-pending revision must fail")
 	}
 	open, _ := repo.GetOpenRevision(ctx, id)
@@ -78,10 +81,23 @@ func TestPostgresProductRepository_Revisions(t *testing.T) {
 	if live.Name() != name {
 		t.Fatalf("live product changed before apply: %q", live.Name())
 	}
+	readAt := live.UpdatedAt()
 	if err := live.Product.UpdateName("it-95 c"); err != nil {
 		t.Fatal(err)
 	}
-	applied, err := repo.ApplyRevision(ctx, live.Product, nil, nil, nil, again.ID, &staff)
+	// Someone edits the product after it was read: apply must refuse.
+	if _, err := pool.Exec(ctx, "UPDATE products SET order_index = order_index WHERE id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ApplyRevision(ctx, live.Product, nil, nil, nil, again.ID, again.Version, readAt, &staff); err == nil {
+		t.Fatal("apply over a concurrent product change must fail")
+	}
+	if open, _ := repo.GetOpenRevision(ctx, id); open == nil || open.Status != domain.RevisionPending {
+		t.Fatalf("failed apply must leave the revision pending, got %+v", open)
+	}
+	fresh, _ := repo.GetByID(ctx, id)
+	readAt = fresh.UpdatedAt()
+	applied, err := repo.ApplyRevision(ctx, live.Product, nil, nil, nil, again.ID, again.Version, readAt, &staff)
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -91,7 +107,7 @@ func TestPostgresProductRepository_Revisions(t *testing.T) {
 	if open, _ := repo.GetOpenRevision(ctx, id); open != nil {
 		t.Errorf("no open revision after apply, got %+v", open)
 	}
-	if _, err := repo.ApplyRevision(ctx, live.Product, nil, nil, nil, again.ID, &staff); err == nil {
+	if _, err := repo.ApplyRevision(ctx, live.Product, nil, nil, nil, again.ID, again.Version, readAt, &staff); err == nil {
 		t.Error("applying twice must fail")
 	}
 

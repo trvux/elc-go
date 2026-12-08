@@ -206,6 +206,7 @@ func (r *fakeProductRepository) SaveOpenRevision(ctx context.Context, revision *
 		if rev.ProductID == revision.ProductID && rev.Status.IsOpen() {
 			rev.Payload, rev.CreatedBy, rev.CreatedAt = revision.Payload, revision.CreatedBy, revision.CreatedAt
 			rev.Status, rev.DecidedBy, rev.DecidedAt = domain.RevisionPending, nil, nil
+			rev.Version++
 			c := *rev
 			return &c, nil
 		}
@@ -227,7 +228,7 @@ func (r *fakeProductRepository) DeleteOpenRevision(ctx context.Context, productI
 	return false, nil
 }
 
-func (r *fakeProductRepository) ApplyRevision(ctx context.Context, product *domain.Product, options *[]domain.ProductOptionInput, variants *[]domain.ProductVariantInput, attributeValues *[]domain.ProductAttributeValueInput, revisionID string, decidedBy *string) (*domain.Product, error) {
+func (r *fakeProductRepository) ApplyRevision(ctx context.Context, product *domain.Product, options *[]domain.ProductOptionInput, variants *[]domain.ProductVariantInput, attributeValues *[]domain.ProductAttributeValueInput, revisionID string, version int, productUpdatedAt time.Time, decidedBy *string) (*domain.Product, error) {
 	for _, rev := range r.revisions {
 		if rev.ID == revisionID {
 			now := time.Now()
@@ -238,7 +239,7 @@ func (r *fakeProductRepository) ApplyRevision(ctx context.Context, product *doma
 	return product, nil
 }
 
-func (r *fakeProductRepository) RejectRevision(ctx context.Context, revisionID string, rejection domain.Rejection) error {
+func (r *fakeProductRepository) RejectRevision(ctx context.Context, revisionID string, version int, rejection domain.Rejection) error {
 	for _, rev := range r.revisions {
 		if rev.ID == revisionID {
 			rev.Status, rev.DecidedBy, rev.DecidedAt = domain.RevisionRejected, rejection.RejectedBy, &rejection.RejectedAt

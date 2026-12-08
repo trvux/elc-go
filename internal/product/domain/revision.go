@@ -24,6 +24,10 @@ type Revision struct {
 	ProductID string
 	Payload   json.RawMessage
 	Status    RevisionStatus
+	// Version goes up each time the open revision is overwritten. Approve
+	// and reject must name the version the admin reviewed, so an edit saved
+	// after they opened it is never applied or rejected unseen.
+	Version   int
 	CreatedBy *string
 	CreatedAt time.Time
 	DecidedBy *string
@@ -52,6 +56,7 @@ func NewRevision(productID string, payload json.RawMessage, createdBy *string) *
 		ProductID: productID,
 		Payload:   payload,
 		Status:    RevisionPending,
+		Version:   1,
 		CreatedBy: createdBy,
 		CreatedAt: time.Now(),
 	}
@@ -69,8 +74,12 @@ func NeedsReview(status ProductStatus, canPublish bool) bool {
 }
 
 // EnsureDecidable: only a pending revision can be approved or rejected — a
-// rejected one is back with the employee until they edit again.
-func (r *Revision) EnsureDecidable() error {
+// rejected one is back with the employee until they edit again — and only
+// the version the admin actually reviewed.
+func (r *Revision) EnsureDecidable(version int) error {
+	if version != r.Version {
+		return apperr.NewConflictError("revision changed since it was reviewed")
+	}
 	if r.Status != RevisionPending {
 		return apperr.NewValidationError("validation failed", map[string][]string{
 			"revision": {"only a pending revision can be approved or rejected"},

@@ -44,9 +44,9 @@ func (s *revisionRepo) GetOpenRevision(_ context.Context, id string) (*domain.Re
 }
 func (s *revisionRepo) SaveOpenRevision(_ context.Context, r *domain.Revision) (*domain.Revision, error) {
 	if cur := s.open[r.ProductID]; cur != nil {
-		r.ID = cur.ID
+		r.ID, r.Version = cur.ID, cur.Version+1
 	} else {
-		r.ID = "rev-" + r.ProductID
+		r.ID, r.Version = "rev-"+r.ProductID, 1
 	}
 	r.Status = domain.RevisionPending
 	s.open[r.ProductID] = r
@@ -57,12 +57,12 @@ func (s *revisionRepo) DeleteOpenRevision(_ context.Context, id string) (bool, e
 	delete(s.open, id)
 	return ok, nil
 }
-func (s *revisionRepo) ApplyRevision(_ context.Context, p *domain.Product, _ *[]domain.ProductOptionInput, _ *[]domain.ProductVariantInput, _ *[]domain.ProductAttributeValueInput, _ string, _ *string) (*domain.Product, error) {
+func (s *revisionRepo) ApplyRevision(_ context.Context, p *domain.Product, _ *[]domain.ProductOptionInput, _ *[]domain.ProductVariantInput, _ *[]domain.ProductAttributeValueInput, _ string, _ int, _ time.Time, _ *string) (*domain.Product, error) {
 	s.updated++
 	delete(s.open, p.ID())
 	return p, nil
 }
-func (s *revisionRepo) RejectRevision(_ context.Context, _ string, r domain.Rejection) error {
+func (s *revisionRepo) RejectRevision(_ context.Context, _ string, _ int, r domain.Rejection) error {
 	s.open[r.ProductID].Status = domain.RevisionRejected
 	s.rejected = append(s.rejected, r)
 	return nil
@@ -140,11 +140,12 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 		{"GET", rev, "", "", http.StatusUnauthorized},
 		{"GET", rev, "", "no-perm", http.StatusForbidden},
 		{"GET", rev, "", "staff", http.StatusOK},
-		{"POST", rev + "/approve", "", "staff", http.StatusForbidden},
-		{"POST", rev + "/reject", `{"reason":"x"}`, "staff", http.StatusForbidden},
-		{"POST", rev + "/reject", `{"reason":"  "}`, "admin", http.StatusBadRequest},
-		{"POST", rev + "/reject", `{"reason":"sai giá"}`, "admin", http.StatusOK},
-		{"POST", rev + "/approve", "", "admin", http.StatusBadRequest}, // rejected: back with staff
+		{"POST", rev + "/approve", `{"version":1}`, "staff", http.StatusForbidden},
+		{"POST", rev + "/reject", `{"version":1,"reason":"x"}`, "staff", http.StatusForbidden},
+		{"POST", rev + "/approve", `{}`, "admin", http.StatusBadRequest}, // version required
+		{"POST", rev + "/reject", `{"version":1,"reason":"  "}`, "admin", http.StatusBadRequest},
+		{"POST", rev + "/reject", `{"version":1,"reason":"sai giá"}`, "admin", http.StatusOK},
+		{"POST", rev + "/approve", `{"version":1}`, "admin", http.StatusBadRequest}, // rejected: back with staff
 	} {
 		if rec := do(t, h, c.method, c.path, c.body, c.token); rec.Code != c.want {
 			t.Errorf("%s %s as %q: want %d, got %d %s", c.method, c.path, c.token, c.want, rec.Code, rec.Body.String())
@@ -156,7 +157,7 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 
 	// Staff edits again → pending; admin approves → applied, gone.
 	do(t, h, "PUT", "/products/"+id, `{"name":"Sửa lại"}`, "staff")
-	if rec := do(t, h, "POST", rev+"/approve", "", "admin"); rec.Code != http.StatusOK {
+	if rec := do(t, h, "POST", rev+"/approve", `{"version":2}`, "admin"); rec.Code != http.StatusOK {
 		t.Fatalf("admin approve: want 200, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(t, h, "GET", rev, "", "staff"); rec.Code != http.StatusNotFound {
@@ -199,5 +200,23 @@ func TestHasPendingRevisionFlag(t *testing.T) {
 		if body := do(t, h, "GET", path, "", "").Body.String(); strings.Contains(body, "has_pending_revision") {
 			t.Errorf("visitor %s must not see revision flag", path)
 		}
+	}
+}
+
+// TestUpdate_StoresOnlyCanonicalKeys: what is stored (and shown to the
+// admin) is exactly what gets validated and applied — wrong-case or unknown
+// keys are dropped, not kept hidden in the payload.
+func TestUpdate_StoresOnlyCanonicalKeys(t *testing.T) {
+	base, by := fixture(t)
+	repo := newRevisionRepo(base)
+	h := revisionRouter(repo)
+	id := by[domain.ProductStatusPublished].ID()
+
+	rec := do(t, h, "PUT", "/products/"+id, `{"Slug":"lén","name":"Tên","extra":1}`, "staff")
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("want 202, got %d %s", rec.Code, rec.Body.String())
+	}
+	if got := string(repo.open[id].Payload); got != `{"name":"Tên"}` {
+		t.Errorf("stored payload = %s, want only the canonical name key", got)
 	}
 }

@@ -26,8 +26,8 @@ stateDiagram-v2
 | Sửa (`PUT`) | `PUT /products/{id}` | `content:write` | user, admin, super_admin | routes.go:29; revision.go `EditProduct` |
 | Xem bản sửa đang mở | `GET /{id}/revision` | `content:write` | user, admin, super_admin | routes.go |
 | Huỷ bản sửa | `DELETE /{id}/revision` | `content:write` | user, admin, super_admin | routes.go |
-| Duyệt bản sửa | `POST /{id}/revision/approve` | `content:publish` | admin, super_admin | routes.go |
-| Trả về bản sửa (bắt buộc lý do) | `POST /{id}/revision/reject` | `content:publish` | admin, super_admin | routes.go |
+| Duyệt bản sửa `{version}` | `POST /{id}/revision/approve` | `content:publish` | admin, super_admin | routes.go |
+| Trả về bản sửa `{version, reason}` (bắt buộc lý do) | `POST /{id}/revision/reject` | `content:publish` | admin, super_admin | routes.go |
 | Gửi duyệt `draft → proposed` | `POST /{id}/submit` | `content:write` | user, admin, super_admin | routes.go:31; types.go:352 |
 | Duyệt `proposed → published` | `POST /{id}/approve` | `content:publish` | admin, super_admin | routes.go:36-37; types.go:364 |
 | Từ chối `proposed → draft` | `POST /{id}/reject` | `content:publish` | admin, super_admin | routes.go:38; types.go:379 |
@@ -55,9 +55,10 @@ stateDiagram-v2
 ```
 
 - Mỗi sản phẩm tối đa một bản đang mở (`pending` hoặc `rejected`), do unique index có điều kiện chặn (product/migrations/000026_product_revisions.up.sql). Hai người cùng sửa thì bản sau ghi đè.
-- `payload` là nguyên body `PUT` đã kiểm hợp lệ lúc lưu. Duyệt thì kiểm lại theo luật hiện tại; sai thì 400, bản sửa vẫn `pending`.
+- `payload` là body `PUT` đã kiểm hợp lệ lúc lưu, chỉ giữ các khóa đúng tên (viết đúng chữ thường; khóa lạ bị bỏ), nên thứ quản trị xem, thứ đã kiểm và thứ được áp là một. Body tối đa 2 MiB. Duyệt thì kiểm lại theo luật hiện tại; sai thì 400, bản sửa vẫn `pending`.
 - Duyệt chạy trong một transaction: đánh dấu `applied` rồi ghi sản phẩm bằng đúng đường `Update`. Nhờ vậy đổi slug thì trigger `urls` chạy như sửa thường: slug cũ thành `redirect` (308). Khi bản sửa còn chờ thì `urls` không đổi.
-- Bản sửa không còn `pending` (đã có người quyết hay huỷ) mà vẫn duyệt hoặc trả về: 409.
+- Mỗi lần ghi đè, `version` tăng 1. Duyệt và trả về phải gửi `version` lấy từ `GET /revision`. Version lệch (nhân viên vừa sửa tiếp), hay bản sửa vừa bị người khác quyết: 409. Duyệt mà sản phẩm đã đổi từ lúc đọc (ví dụ vừa bị ngừng bán hay quản trị vừa sửa thẳng): 409, không ghi gì.
+- Chưa sửa (có từ trước): nhân viên sửa thẳng sản phẩm `proposed` đúng lúc quản trị duyệt thì có thể ghi đè `status` về `proposed`.
 - Danh sách "Chờ duyệt": `GET /products?pending_revision=true` (chỉ nhân viên, khách bị bỏ cờ). Với nhân viên, mỗi sản phẩm trong `GET /products` và `GET /products/{id}` có `has_pending_revision`; khách không thấy trường này.
 - Ngoài phạm vi: FAQ (bảng `faqs`), file ảnh đã tải lên (file lên kho ngay, chỉ đường dẫn nằm trong payload).
 

@@ -538,7 +538,7 @@ func (r *PostgresProductRepository) Update(ctx context.Context, product *domain.
 	}
 	defer tx.Rollback(ctx)
 
-	updated, err := r.updateInTx(ctx, tx, product, options, variants, attributeValues)
+	updated, err := r.updateInTx(ctx, tx, product, options, variants, attributeValues, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -555,8 +555,9 @@ func (r *PostgresProductRepository) Update(ctx context.Context, product *domain.
 // ApplyRevision is Update plus marking the revision applied, in one
 // transaction (#95): either the live product takes the edit and the revision
 // closes, or neither happens. The revision must still be pending — if it was
-// decided or discarded meanwhile, nothing is written (409).
-func (r *PostgresProductRepository) ApplyRevision(ctx context.Context, product *domain.Product, options *[]domain.ProductOptionInput, variants *[]domain.ProductVariantInput, attributeValues *[]domain.ProductAttributeValueInput, revisionID string, decidedBy *string) (*domain.Product, error) {
+// re-edited, decided or discarded meanwhile, or the product row changed since
+// it was read, nothing is written (409).
+func (r *PostgresProductRepository) ApplyRevision(ctx context.Context, product *domain.Product, options *[]domain.ProductOptionInput, variants *[]domain.ProductVariantInput, attributeValues *[]domain.ProductAttributeValueInput, revisionID string, version int, productUpdatedAt time.Time, decidedBy *string) (*domain.Product, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("product repository applyRevision (begin tx): %w", err)
@@ -565,15 +566,15 @@ func (r *PostgresProductRepository) ApplyRevision(ctx context.Context, product *
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE product_revisions SET status = 'applied', decided_by = $2, decided_at = now()
-		WHERE id = $1 AND status = 'pending'`, revisionID, decidedBy)
+		WHERE id = $1 AND status = 'pending' AND version = $3`, revisionID, decidedBy, version)
 	if err != nil {
 		return nil, fmt.Errorf("product repository applyRevision (mark applied): %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return nil, apperr.NewConflictError("revision is no longer pending")
+		return nil, apperr.NewConflictError("revision changed or was decided since it was reviewed")
 	}
 
-	updated, err := r.updateInTx(ctx, tx, product, options, variants, attributeValues)
+	updated, err := r.updateInTx(ctx, tx, product, options, variants, attributeValues, &productUpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +590,11 @@ func (r *PostgresProductRepository) ApplyRevision(ctx context.Context, product *
 
 // updateInTx writes a product's columns, and its variant tree / attribute
 // values when given, inside the caller's transaction.
-func (r *PostgresProductRepository) updateInTx(ctx context.Context, tx pgx.Tx, product *domain.Product, options *[]domain.ProductOptionInput, variants *[]domain.ProductVariantInput, attributeValues *[]domain.ProductAttributeValueInput) (*domain.Product, error) {
+//
+// readAt, when non-nil, makes the write conditional on the row still having
+// that updated_at — a conflict if anyone changed the product since it was
+// read (approving a revision must not undo an archive or a direct edit).
+func (r *PostgresProductRepository) updateInTx(ctx context.Context, tx pgx.Tx, product *domain.Product, options *[]domain.ProductOptionInput, variants *[]domain.ProductVariantInput, attributeValues *[]domain.ProductAttributeValueInput, readAt *time.Time) (*domain.Product, error) {
 	query := `
 		UPDATE products
 		SET category_id = $1, brand_id = $2, name = $3, name_align = $4, slug = $5,
@@ -598,7 +603,7 @@ func (r *PostgresProductRepository) updateInTx(ctx context.Context, tx pgx.Tx, p
 			is_featured = $8, status = $9, rejection_reason = $10, order_index = $11,
 			meta_title = $12, meta_description = $13,
 			product_line_id = $14, highlights = $15
-		WHERE id = $16
+		WHERE id = $16 AND ($17::timestamptz IS NULL OR updated_at IS NOT DISTINCT FROM $17)
 		RETURNING ` + plainProductColumns
 
 	imagesJSON, err := media.MarshalImages(product.Images())
@@ -613,9 +618,12 @@ func (r *PostgresProductRepository) updateInTx(ctx context.Context, tx pgx.Tx, p
 		product.IsFeatured(), string(product.Status()), product.RejectionReason(), product.OrderIndex(),
 		product.MetaTitle(), product.MetaDescription(),
 		product.ProductLineID(), product.Highlights(),
-		product.ID(),
+		product.ID(), readAt,
 	)
 	updated, err := scanProduct(row)
+	if readAt != nil && errors.Is(err, pgx.ErrNoRows) {
+		return nil, apperr.NewConflictError("product changed since the revision was reviewed")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("product repository update: %w", err)
 	}
@@ -911,12 +919,12 @@ func (r *PostgresProductRepository) ListRejections(ctx context.Context, productI
 	return out, rows.Err()
 }
 
-const revisionColumns = `id, product_id, payload, status, created_by, created_at, decided_by, decided_at`
+const revisionColumns = `id, product_id, payload, status, version, created_by, created_at, decided_by, decided_at`
 
 func scanRevision(row rowScanner) (*domain.Revision, error) {
 	var rev domain.Revision
 	var status string
-	if err := row.Scan(&rev.ID, &rev.ProductID, &rev.Payload, &status, &rev.CreatedBy, &rev.CreatedAt, &rev.DecidedBy, &rev.DecidedAt); err != nil {
+	if err := row.Scan(&rev.ID, &rev.ProductID, &rev.Payload, &status, &rev.Version, &rev.CreatedBy, &rev.CreatedAt, &rev.DecidedBy, &rev.DecidedAt); err != nil {
 		return nil, err
 	}
 	rev.Status = domain.RevisionStatus(status)
@@ -945,7 +953,8 @@ func (r *PostgresProductRepository) SaveOpenRevision(ctx context.Context, revisi
 		ON CONFLICT (product_id) WHERE status IN ('pending', 'rejected')
 		DO UPDATE SET payload = EXCLUDED.payload, status = 'pending',
 			created_by = EXCLUDED.created_by, created_at = EXCLUDED.created_at,
-			decided_by = NULL, decided_at = NULL
+			decided_by = NULL, decided_at = NULL,
+			version = product_revisions.version + 1
 		RETURNING `+revisionColumns,
 		revision.ProductID, revision.Payload, revision.CreatedBy, revision.CreatedAt))
 	if err != nil {
@@ -964,7 +973,7 @@ func (r *PostgresProductRepository) DeleteOpenRevision(ctx context.Context, prod
 	return tag.RowsAffected() > 0, nil
 }
 
-func (r *PostgresProductRepository) RejectRevision(ctx context.Context, revisionID string, rejection domain.Rejection) error {
+func (r *PostgresProductRepository) RejectRevision(ctx context.Context, revisionID string, version int, rejection domain.Rejection) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("product repository rejectRevision (begin tx): %w", err)
@@ -973,12 +982,12 @@ func (r *PostgresProductRepository) RejectRevision(ctx context.Context, revision
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE product_revisions SET status = 'rejected', decided_by = $2, decided_at = $3
-		WHERE id = $1 AND status = 'pending'`, revisionID, rejection.RejectedBy, rejection.RejectedAt)
+		WHERE id = $1 AND status = 'pending' AND version = $4`, revisionID, rejection.RejectedBy, rejection.RejectedAt, version)
 	if err != nil {
 		return fmt.Errorf("product repository rejectRevision: %w", err)
 	}
 	if tag.RowsAffected() != 1 {
-		return apperr.NewConflictError("revision is no longer pending")
+		return apperr.NewConflictError("revision changed or was decided since it was reviewed")
 	}
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO product_rejections (product_id, revision_id, reason, rejected_by, rejected_at)

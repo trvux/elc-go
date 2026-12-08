@@ -11,6 +11,8 @@ CREATE TABLE product_revisions (
     product_id  uuid NOT NULL REFERENCES products(id) ON DELETE CASCADE,
     payload     jsonb NOT NULL,
     status      product_revision_status NOT NULL DEFAULT 'pending',
+    -- +1 on every overwrite; approve/reject must name the version reviewed.
+    version     integer NOT NULL DEFAULT 1,
     created_by  uuid,
     created_at  timestamptz NOT NULL DEFAULT now(),
     decided_by  uuid,

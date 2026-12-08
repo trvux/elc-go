@@ -588,6 +588,7 @@ type revisionResponse struct {
 	ID        string          `json:"id"`
 	ProductID string          `json:"product_id"`
 	Status    string          `json:"status"`
+	Version   int             `json:"version"`
 	Payload   json.RawMessage `json:"payload"`
 	CreatedBy *string         `json:"created_by"`
 	CreatedAt time.Time       `json:"created_at"`
@@ -597,7 +598,7 @@ type revisionResponse struct {
 
 func toRevisionResponse(r *domain.Revision) revisionResponse {
 	return revisionResponse{
-		ID: r.ID, ProductID: r.ProductID, Status: string(r.Status), Payload: r.Payload,
+		ID: r.ID, ProductID: r.ProductID, Status: string(r.Status), Version: r.Version, Payload: r.Payload,
 		CreatedBy: r.CreatedBy, CreatedAt: r.CreatedAt, DecidedBy: r.DecidedBy, DecidedAt: r.DecidedAt,
 	}
 }

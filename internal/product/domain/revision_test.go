@@ -31,12 +31,15 @@ func TestRevisionDecide(t *testing.T) {
 	if r.Status != RevisionPending || r.ProductID != "p1" || r.CreatedBy == nil {
 		t.Fatalf("new revision: %+v", r)
 	}
-	if err := r.EnsureDecidable(); err != nil {
+	if err := r.EnsureDecidable(1); err != nil {
 		t.Errorf("pending revision must be decidable: %v", err)
+	}
+	if err := r.EnsureDecidable(2); err == nil {
+		t.Error("a different version must not be decidable")
 	}
 	for _, s := range []RevisionStatus{RevisionRejected, RevisionApplied} {
 		r.Status = s
-		if err := r.EnsureDecidable(); err == nil {
+		if err := r.EnsureDecidable(1); err == nil {
 			t.Errorf("%s revision must not be decidable", s)
 		}
 	}

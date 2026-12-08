@@ -1,6 +1,9 @@
 package domain
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // ProductListResult is a pure repository-result shape (not a persistent
 // entity), same spirit as ServiceWithRelations.
@@ -64,11 +67,14 @@ type ProductRepository interface {
 	// history it may be linked to); false if there was none.
 	DeleteOpenRevision(ctx context.Context, productID string) (bool, error)
 	// ApplyRevision writes product exactly like Update and marks the
-	// revision applied, in one transaction.
-	ApplyRevision(ctx context.Context, product *Product, options *[]ProductOptionInput, variants *[]ProductVariantInput, attributeValues *[]ProductAttributeValueInput, revisionID string, decidedBy *string) (*Product, error)
+	// revision applied, in one transaction. It fails with a conflict when
+	// the revision is no longer pending at version, or the product row no
+	// longer has productUpdatedAt (someone changed it since it was read).
+	ApplyRevision(ctx context.Context, product *Product, options *[]ProductOptionInput, variants *[]ProductVariantInput, attributeValues *[]ProductAttributeValueInput, revisionID string, version int, productUpdatedAt time.Time, decidedBy *string) (*Product, error)
 	// RejectRevision marks the revision rejected and appends rejection to
-	// the history, in one transaction. The product itself is not touched.
-	RejectRevision(ctx context.Context, revisionID string, rejection Rejection) error
+	// the history, in one transaction; conflict when it is no longer
+	// pending at version. The product itself is not touched.
+	RejectRevision(ctx context.Context, revisionID string, version int, rejection Rejection) error
 	// PendingRevisionProductIDs reports which of ids have a pending revision.
 	PendingRevisionProductIDs(ctx context.Context, ids []string) (map[string]bool, error)
 }

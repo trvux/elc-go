@@ -2,8 +2,10 @@ package presentation
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -335,7 +337,12 @@ func (h *ProductHandler) Create(w http.ResponseWriter, r *http.Request) {
 func (h *ProductHandler) Update(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 
-	payload, err := io.ReadAll(r.Body)
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxUpdateBodyBytes))
+	if err != nil {
+		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
+		return
+	}
+	payload, err := canonicalUpdatePayload(raw)
 	if err != nil {
 		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
 		return
@@ -361,6 +368,39 @@ func (h *ProductHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpserver.WriteJSON(w, http.StatusOK, toPlainProductResponse(p))
+}
+
+// maxUpdateBodyBytes caps a PUT body — it may be stored whole as a revision.
+const maxUpdateBodyBytes = 2 << 20
+
+// updateRequestKeys are updateProductRequest's JSON names, exactly as spelled.
+var updateRequestKeys = func() map[string]bool {
+	keys := map[string]bool{}
+	t := reflect.TypeOf(updateProductRequest{})
+	for i := 0; i < t.NumField(); i++ {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name != "" && name != "-" {
+			keys[name] = true
+		}
+	}
+	return keys
+}()
+
+// canonicalUpdatePayload keeps only the PUT body's known keys, spelled
+// exactly. Go matches JSON keys case-insensitively but jsonb does not, so a
+// raw body like {"Slug":"x"} would be applied while an admin UI reading
+// payload.slug shows nothing — the revision stored, reviewed and applied must
+// be the same bytes. Values are kept as sent, so absent stays "leave as is".
+func canonicalUpdatePayload(raw []byte) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return nil, errors.New("body must be a JSON object")
+	}
+	for k := range fields {
+		if !updateRequestKeys[k] {
+			delete(fields, k)
+		}
+	}
+	return json.Marshal(fields)
 }
 
 // decodeUpdatePayload reads a PUT body — sent now, or stored in a revision
@@ -403,9 +443,34 @@ func (h *ProductHandler) DiscardRevision(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// decideRevisionRequest: version is the revision version the admin reviewed
+// (from GET /revision); required, so a newer edit is never decided unseen.
+type decideRevisionRequest struct {
+	Version int    `json:"version"`
+	Reason  string `json:"reason"`
+}
+
+func decodeDecideRevision(r *http.Request) (decideRevisionRequest, error) {
+	var req decideRevisionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		return req, apperr.NewValidationError("invalid JSON body", nil)
+	}
+	if req.Version < 1 {
+		return req, apperr.NewValidationError("validation failed", map[string][]string{
+			"version": {"the reviewed revision version is required"},
+		})
+	}
+	return req, nil
+}
+
 func (h *ProductHandler) ApproveRevision(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeDecideRevision(r)
+	if err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
 	userID, _ := httpserver.UserIDFromContext(r.Context())
-	p, err := application.ApproveRevision(r.Context(), h.repo, h.attributeRepo, chi.URLParam(r, "id"), userID, decodeUpdatePayload)
+	p, err := application.ApproveRevision(r.Context(), h.repo, h.attributeRepo, chi.URLParam(r, "id"), req.Version, userID, decodeUpdatePayload)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
@@ -414,13 +479,13 @@ func (h *ProductHandler) ApproveRevision(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *ProductHandler) RejectRevision(w http.ResponseWriter, r *http.Request) {
-	var req rejectProductRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		httpserver.WriteError(w, apperr.NewValidationError("invalid JSON body", nil))
+	req, err := decodeDecideRevision(r)
+	if err != nil {
+		httpserver.WriteError(w, err)
 		return
 	}
 	userID, _ := httpserver.UserIDFromContext(r.Context())
-	rej, err := application.RejectRevision(r.Context(), h.repo, chi.URLParam(r, "id"), req.Reason, userID)
+	rej, err := application.RejectRevision(r.Context(), h.repo, chi.URLParam(r, "id"), req.Version, req.Reason, userID)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
