@@ -144,3 +144,33 @@ func TestEmailParentDeadlineOverFailsTheRestAtOnce(t *testing.T) {
 		t.Fatalf("mailed %v with no time left", m.got())
 	}
 }
+
+func TestEmailFromReadsTheRecipientsAtSendTime(t *testing.T) {
+	m := &fakeMailer{}
+	now := []string{"a@x.vn"}
+	e := NewEmailFrom(m, func(context.Context) ([]string, error) { return now, nil }, "s")
+	if err := e.Send(context.Background(), "1"); err != nil {
+		t.Fatal(err)
+	}
+	now = []string{"a@x.vn", "b@x.vn"} // an admin promoted in between
+	if err := e.Send(context.Background(), "2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.sent) != 3 || m.sent[2].To != "b@x.vn" {
+		t.Fatalf("sent %+v, want the second send to reach b@x.vn too", m.sent)
+	}
+}
+
+func TestEmailFromWithNobodySaysSoInsteadOfSilentlyDoingNothing(t *testing.T) {
+	e := NewEmailFrom(&fakeMailer{}, FixedRecipients(nil), "s")
+	if err := e.Send(context.Background(), "x"); err == nil {
+		t.Fatal("want an error: the alert reached nobody on this channel")
+	}
+}
+
+func TestEmailFromBudgetCoversTheMostRecipientsItWillMail(t *testing.T) {
+	e := NewEmailFrom(&fakeMailer{}, FixedRecipients(nil), "s").(*emailChannel)
+	if b := e.Budget(); b < time.Duration(emailMaxRecipients)*e.perRecipient {
+		t.Fatalf("budget %v is less than %d recipients × %v", b, emailMaxRecipients, e.perRecipient)
+	}
+}

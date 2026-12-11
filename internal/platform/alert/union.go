@@ -49,10 +49,10 @@ func union(static []string, dynamic Recipients, log *zap.Logger) (Recipients, <-
 			defer close(loaded)
 			ids, err := read(context.Background())
 			if err != nil {
-				log.Warn("alert: could not read the linked recipients at start", zap.Error(err))
+				log.Warn("alert: could not read the recipients kept elsewhere at start", zap.Error(err))
 				return
 			}
-			log.Info("alert: Zalo recipients", zap.Int("fixed", len(static)), zap.Int("linked", len(ids)))
+			log.Info("alert: recipients", zap.Int("fixed", len(static)), zap.Int("linked", len(ids)))
 		}()
 	}
 	return func(ctx context.Context) ([]string, error) {
@@ -60,7 +60,7 @@ func union(static []string, dynamic Recipients, log *zap.Logger) (Recipients, <-
 		if dynamic != nil {
 			ids, err := read(ctx)
 			if err != nil {
-				log.Warn("alert: could not read the linked recipients, using the last list", zap.Error(err))
+				log.Warn("alert: could not read the recipients kept elsewhere, using the last list", zap.Error(err))
 			}
 			out = append(out, ids...)
 		}

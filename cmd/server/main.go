@@ -174,9 +174,10 @@ func main() {
 	}
 	// Zalo also goes to every active admin who linked their own Zalo (read at send time, so a
 	// demoted admin stops at once).
-	alertCfg := alert.ConfigFromEnv(os.Getenv, roleNames)
+	alertCfg := alert.ConfigFromEnv(os.Getenv, roleNames, authdomain.CanReceiveAlerts)
 	zaloLinkRepo := authinfra.NewPostgresZaloLinkRepository(pool)
 	alertCfg.ZaloLinked = zaloLinkRepo.ZaloRecipients
+	alertCfg.EmailLinked = zaloLinkRepo.AlertEmails
 	alerts := alert.Build(alertCfg, alertMailer, log)
 	startedAt := time.Now()
 
