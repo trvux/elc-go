@@ -60,7 +60,7 @@ stateDiagram-v2
 - `payload` là body `PUT` đã kiểm hợp lệ lúc lưu, chỉ giữ các khóa đúng tên (viết đúng chữ thường; khóa lạ bị bỏ), nên thứ quản trị xem, thứ đã kiểm và thứ được áp là một. Body tối đa 2 MiB. Duyệt thì kiểm lại theo luật hiện tại; sai thì 400, bản sửa vẫn `pending`.
 - Duyệt chạy trong một transaction: đánh dấu `applied` rồi ghi sản phẩm bằng đúng đường `Update`. Nhờ vậy đổi slug thì trigger `urls` chạy như sửa thường: slug cũ thành `redirect` (308). Khi bản sửa còn chờ thì `urls` không đổi.
 - Mỗi lần ghi đè, `version` tăng 1. Duyệt và trả về phải gửi `revision_id` (trường `id`) và `version` lấy từ `GET /revision`; cần cả hai vì bản sửa mới sau khi bản cũ bị huỷ hay đã áp lại bắt đầu từ `version` 1. Lệch (nhân viên vừa sửa tiếp hoặc thay bản khác), hay bản sửa vừa bị người khác quyết: 409. Duyệt mà sản phẩm đã đổi từ lúc đọc (ví dụ vừa bị ngừng bán hay quản trị vừa sửa thẳng): 409, không ghi gì.
-- Chưa sửa (có từ trước): nhân viên sửa thẳng sản phẩm `proposed` đúng lúc quản trị duyệt thì có thể ghi đè `status` về `proposed`.
+- `PUT` (và duyệt bản sửa) không ghi `status`/`rejection_reason`; chuyển trạng thái (duyệt, gửi duyệt, lưu trữ, bỏ lưu trữ) đi qua `SaveStatus` chỉ ghi hai cột đó. Nhờ vậy nhân viên sửa thẳng sản phẩm `proposed` đúng lúc quản trị duyệt không kéo `status` về `proposed` (#99). Hai người sửa nội dung cùng lúc vẫn là bản sau ghi đè.
 - Danh sách "Chờ duyệt": `GET /products?pending_revision=true` (chỉ nhân viên, khách bị bỏ cờ). Với nhân viên, mỗi sản phẩm trong `GET /products` và `GET /products/{id}` có `has_pending_revision`; khách không thấy trường này.
 - Ngoài phạm vi: FAQ (bảng `faqs`), file ảnh đã tải lên (file lên kho ngay, chỉ đường dẫn nằm trong payload).
 

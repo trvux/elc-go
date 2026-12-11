@@ -527,6 +527,8 @@ func (r *PostgresProductRepository) Create(ctx context.Context, product *domain.
 	return r.getPlainByID(ctx, created.ID())
 }
 
+// Update also omits status and rejection_reason (SaveStatus owns them, #99), so a stale
+// read cannot overwrite a status change made in between.
 // Update omits updated_at from the SET list on purpose — the pre-existing
 // update_products_modtime BEFORE UPDATE trigger sets it automatically on
 // every UPDATE (unlike brand's Update, written before that trigger's
@@ -600,10 +602,10 @@ func (r *PostgresProductRepository) updateInTx(ctx context.Context, tx pgx.Tx, p
 		SET category_id = $1, brand_id = $2, name = $3, name_align = $4, slug = $5,
 			description = $6,
 			images = $7,
-			is_featured = $8, status = $9, rejection_reason = $10, order_index = $11,
-			meta_title = $12, meta_description = $13,
-			product_line_id = $14, highlights = $15
-		WHERE id = $16 AND ($17::timestamptz IS NULL OR updated_at IS NOT DISTINCT FROM $17)
+			is_featured = $8, order_index = $9,
+			meta_title = $10, meta_description = $11,
+			product_line_id = $12, highlights = $13
+		WHERE id = $14 AND ($15::timestamptz IS NULL OR updated_at IS NOT DISTINCT FROM $15)
 		RETURNING ` + plainProductColumns
 
 	imagesJSON, err := media.MarshalImages(product.Images())
@@ -615,7 +617,7 @@ func (r *PostgresProductRepository) updateInTx(ctx context.Context, tx pgx.Tx, p
 		product.CategoryID(), product.BrandID(), product.Name(), product.NameAlign(), product.Slug(),
 		orEmptyJSON(product.Description()),
 		imagesJSON,
-		product.IsFeatured(), string(product.Status()), product.RejectionReason(), product.OrderIndex(),
+		product.IsFeatured(), product.OrderIndex(),
 		product.MetaTitle(), product.MetaDescription(),
 		product.ProductLineID(), product.Highlights(),
 		product.ID(), readAt,
@@ -861,6 +863,21 @@ func derefInt(i *int) int {
 		return 0
 	}
 	return *i
+}
+
+// SaveStatus writes only the status columns; the status change still fires the
+// urls trigger like any other update (#99).
+func (r *PostgresProductRepository) SaveStatus(ctx context.Context, product *domain.Product) (*domain.Product, error) {
+	row := r.pool.QueryRow(ctx, `
+		UPDATE products SET status = $1, rejection_reason = $2
+		WHERE id = $3
+		RETURNING `+plainProductColumns,
+		string(product.Status()), product.RejectionReason(), product.ID())
+	updated, err := scanProduct(row)
+	if err != nil {
+		return nil, fmt.Errorf("product repository saveStatus: %w", err)
+	}
+	return updated, nil
 }
 
 // RecordRejection writes the rejected product's status/rejection_reason and
