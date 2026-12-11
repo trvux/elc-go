@@ -72,7 +72,7 @@ func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken
 		Preheader:  "Đường dẫn đăng nhập, hết hạn sau 10 phút.",
 		Title:      "Đăng nhập ELC",
 		Paragraphs: []string{"Bấm nút bên dưới để vào tài khoản. Đường dẫn hết hạn sau 10 phút."},
-		Button:     &mailhtml.Button{Label: "Đăng nhập", URL: link},
+		Buttons:    []mailhtml.Button{{Label: "Đăng nhập", URL: link}},
 		CodeHint:   "Không bấm được? Nhập mã này vào trang đăng nhập.",
 		Code:       code,
 		Footer:     "Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",

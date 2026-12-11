@@ -454,7 +454,7 @@ func TestInquiryNotifier_MailHasRowsLinksAndAnUrgentBox(t *testing.T) {
 	mail := n.note(item).Mail
 	plain, page := mailhtml.Render(mail)
 
-	for _, want := range []string{`href="tel:0900000000"`, "Anh Ba", "Máy lạnh Daikin 1HP", "trong 1-2 giờ", `href="https://elc.test/admin/inquiries"`, "&lt;b&gt;50 m²&lt;/b&gt;"} {
+	for _, want := range []string{`href="tel:0900000000"`, "Anh Ba", "Máy lạnh Daikin 1HP", "trong 1-2 giờ", `href="https://elc.test/admin/inquiries"`, "Gọi Anh Ba", `href="tel:0900000000"`, "&lt;b&gt;50 m²&lt;/b&gt;"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("HTML missing %q", want)
 		}
