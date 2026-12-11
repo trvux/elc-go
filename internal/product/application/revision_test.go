@@ -146,7 +146,7 @@ func TestApproveRevision_ReplacesLiveProduct(t *testing.T) {
 	input, payload := nameEdit(p.ID(), "Tên đã duyệt")
 	_, _, _ = EditProduct(ctx, repo, attrs, input, payload, staff)
 
-	got, err := ApproveRevision(ctx, repo, attrs, p.ID(), openVersion(repo, p.ID()), "u-admin", testDecode)
+	got, err := ApproveRevision(ctx, repo, attrs, p.ID(), openID(repo, p.ID()), openVersion(repo, p.ID()), "u-admin", testDecode)
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestApproveRevision_InvalidAtApproveKeepsPending(t *testing.T) {
 		empty := ""
 		return domain.UpdateProductInput{ID: id, Name: &empty}, nil
 	}
-	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), openVersion(repo, p.ID()), "u-admin", broken); err == nil {
+	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), openID(repo, p.ID()), openVersion(repo, p.ID()), "u-admin", broken); err == nil {
 		t.Fatal("want validation error at approve")
 	}
 	open, _ := repo.GetOpenRevision(ctx, p.ID())
@@ -195,7 +195,7 @@ func TestRejectRevision_KeepsLiveAndRecordsHistory(t *testing.T) {
 	input, payload := nameEdit(p.ID(), "Bị trả về")
 	_, rev, _ := EditProduct(ctx, repo, attrs, input, payload, staff)
 
-	if _, err := RejectRevision(ctx, repo, p.ID(), openVersion(repo, p.ID()), "sai thông số", "u-admin"); err != nil {
+	if _, err := RejectRevision(ctx, repo, p.ID(), openID(repo, p.ID()), openVersion(repo, p.ID()), "sai thông số", "u-admin"); err != nil {
 		t.Fatalf("reject: %v", err)
 	}
 	if currentName(t, repo, p.ID()) != oldName {
@@ -211,7 +211,7 @@ func TestRejectRevision_KeepsLiveAndRecordsHistory(t *testing.T) {
 	}
 
 	// Rejected revisions cannot be approved until edited again.
-	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), openVersion(repo, p.ID()), "u-admin", testDecode); err == nil {
+	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), openID(repo, p.ID()), openVersion(repo, p.ID()), "u-admin", testDecode); err == nil {
 		t.Error("approving a rejected revision must fail")
 	}
 	in2, pl2 := nameEdit(p.ID(), "Sửa lại")
@@ -233,10 +233,10 @@ func TestRevisionNotFoundCases(t *testing.T) {
 	if err := DiscardRevision(ctx, repo, p.ID()); !isNotFound(err) {
 		t.Errorf("discard: want not found, got %v", err)
 	}
-	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), openVersion(repo, p.ID()), "u-admin", testDecode); !isNotFound(err) {
+	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), openID(repo, p.ID()), openVersion(repo, p.ID()), "u-admin", testDecode); !isNotFound(err) {
 		t.Errorf("approve: want not found, got %v", err)
 	}
-	if _, err := RejectRevision(ctx, repo, p.ID(), 1, "x", "u-admin"); !isNotFound(err) {
+	if _, err := RejectRevision(ctx, repo, p.ID(), "rev-gone", 1, "x", "u-admin"); !isNotFound(err) {
 		t.Errorf("reject: want not found, got %v", err)
 	}
 	if _, err := GetOpenRevision(ctx, repo, "missing"); !isNotFound(err) {
@@ -291,16 +291,16 @@ func TestDecideRevision_StaleVersionConflicts(t *testing.T) {
 		t.Fatalf("overwrite must bump version: %d then %d", seen.Version, later.Version)
 	}
 
-	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), seen.Version, "u-admin", testDecode); !isConflict(err) {
+	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), seen.ID, seen.Version, "u-admin", testDecode); !isConflict(err) {
 		t.Errorf("approve stale version: want conflict, got %v", err)
 	}
-	if _, err := RejectRevision(ctx, repo, p.ID(), seen.Version, "lý do", "u-admin"); !isConflict(err) {
+	if _, err := RejectRevision(ctx, repo, p.ID(), seen.ID, seen.Version, "lý do", "u-admin"); !isConflict(err) {
 		t.Errorf("reject stale version: want conflict, got %v", err)
 	}
 	if currentName(t, repo, p.ID()) != oldName {
 		t.Error("live product must be untouched")
 	}
-	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), later.Version, "u-admin", testDecode); err != nil {
+	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), later.ID, later.Version, "u-admin", testDecode); err != nil {
 		t.Errorf("approve current version: %v", err)
 	}
 }
@@ -308,4 +308,44 @@ func TestDecideRevision_StaleVersionConflicts(t *testing.T) {
 func isConflict(err error) bool {
 	ae, ok := err.(*apperr.AppError)
 	return ok && ae.Code == "CONFLICT"
+}
+
+func openID(repo *fakeProductRepository, id string) string {
+	rev, _ := repo.GetOpenRevision(context.Background(), id)
+	if rev == nil {
+		return "rev-gone"
+	}
+	return rev.ID
+}
+
+// TestDecideRevision_ReplacedRevisionConflicts: a discarded revision's
+// successor starts at version 1 again, so the version alone would let a stale
+// screen decide an edit nobody has seen.
+func TestDecideRevision_ReplacedRevisionConflicts(t *testing.T) {
+	ctx := context.Background()
+	repo := newFakeProductRepository()
+	attrs := newFakeAttributeDefinitionRepository()
+	p := liveProduct(t, repo, domain.ProductStatusPublished)
+	oldName := p.Name()
+
+	in1, pl1 := nameEdit(p.ID(), "Bản admin đã xem")
+	_, seen, _ := EditProduct(ctx, repo, attrs, in1, pl1, staff)
+	if _, err := repo.DeleteOpenRevision(ctx, p.ID()); err != nil {
+		t.Fatal(err)
+	}
+	in2, pl2 := nameEdit(p.ID(), "Bản chưa ai xem")
+	_, next, _ := EditProduct(ctx, repo, attrs, in2, pl2, staff)
+	if next.ID == seen.ID || next.Version != seen.Version {
+		t.Fatalf("precondition: new id, same version; got %s v%d then %s v%d", seen.ID, seen.Version, next.ID, next.Version)
+	}
+
+	if _, err := ApproveRevision(ctx, repo, attrs, p.ID(), seen.ID, seen.Version, "u-admin", testDecode); !isConflict(err) {
+		t.Errorf("approve replaced revision: want conflict, got %v", err)
+	}
+	if _, err := RejectRevision(ctx, repo, p.ID(), seen.ID, seen.Version, "lý do", "u-admin"); !isConflict(err) {
+		t.Errorf("reject replaced revision: want conflict, got %v", err)
+	}
+	if currentName(t, repo, p.ID()) != oldName {
+		t.Error("live product must be untouched")
+	}
 }

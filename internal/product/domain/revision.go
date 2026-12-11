@@ -75,9 +75,10 @@ func NeedsReview(status ProductStatus, canPublish bool) bool {
 
 // EnsureDecidable: only a pending revision can be approved or rejected — a
 // rejected one is back with the employee until they edit again — and only
-// the version the admin actually reviewed.
-func (r *Revision) EnsureDecidable(version int) error {
-	if version != r.Version {
+// the revision and version the admin actually reviewed. Both are needed: the
+// revision that replaces a discarded or applied one starts at version 1 again.
+func (r *Revision) EnsureDecidable(id string, version int) error {
+	if id != r.ID || version != r.Version {
 		return apperr.NewConflictError("revision changed since it was reviewed")
 	}
 	if r.Status != RevisionPending {

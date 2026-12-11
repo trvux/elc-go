@@ -93,12 +93,12 @@ func DiscardRevision(ctx context.Context, repo domain.ProductRepository, product
 // have changed since it was saved), and marks it applied in the same
 // transaction. On a validation error nothing is written and the revision
 // stays pending. Callers must gate this behind content:publish.
-func ApproveRevision(ctx context.Context, repo domain.ProductRepository, attributeRepo attributedomain.AttributeDefinitionRepository, productID string, version int, decidedBy string, decode PayloadDecoder) (*domain.Product, error) {
+func ApproveRevision(ctx context.Context, repo domain.ProductRepository, attributeRepo attributedomain.AttributeDefinitionRepository, productID, revisionID string, version int, decidedBy string, decode PayloadDecoder) (*domain.Product, error) {
 	rev, err := GetOpenRevision(ctx, repo, productID)
 	if err != nil {
 		return nil, err
 	}
-	if err := rev.EnsureDecidable(version); err != nil {
+	if err := rev.EnsureDecidable(revisionID, version); err != nil {
 		return nil, err
 	}
 	input, err := decode(productID, rev.Payload)
@@ -125,12 +125,12 @@ func ApproveRevision(ctx context.Context, repo domain.ProductRepository, attribu
 // RejectRevision sends the pending revision back to the employee with a
 // reason and records it in the rejection history (#96); the live product
 // keeps its current version. Callers must gate this behind content:publish.
-func RejectRevision(ctx context.Context, repo domain.ProductRepository, productID string, version int, reason, decidedBy string) (domain.Rejection, error) {
+func RejectRevision(ctx context.Context, repo domain.ProductRepository, productID, revisionID string, version int, reason, decidedBy string) (domain.Rejection, error) {
 	rev, err := GetOpenRevision(ctx, repo, productID)
 	if err != nil {
 		return domain.Rejection{}, err
 	}
-	if err := rev.EnsureDecidable(version); err != nil {
+	if err := rev.EnsureDecidable(revisionID, version); err != nil {
 		return domain.Rejection{}, err
 	}
 	if strings.TrimSpace(reason) == "" {

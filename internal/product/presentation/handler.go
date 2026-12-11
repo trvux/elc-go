@@ -472,17 +472,23 @@ func (h *ProductHandler) DiscardRevision(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// decideRevisionRequest: version is the revision version the admin reviewed
+// decideRevisionRequest: revision_id and version are what the admin reviewed
 // (from GET /revision); required, so a newer edit is never decided unseen.
 type decideRevisionRequest struct {
-	Version int    `json:"version"`
-	Reason  string `json:"reason"`
+	RevisionID string `json:"revision_id"`
+	Version    int    `json:"version"`
+	Reason     string `json:"reason"`
 }
 
 func decodeDecideRevision(r *http.Request) (decideRevisionRequest, error) {
 	var req decideRevisionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		return req, apperr.NewValidationError("invalid JSON body", nil)
+	}
+	if req.RevisionID == "" {
+		return req, apperr.NewValidationError("validation failed", map[string][]string{
+			"revision_id": {"the reviewed revision id is required"},
+		})
 	}
 	if req.Version < 1 {
 		return req, apperr.NewValidationError("validation failed", map[string][]string{
@@ -499,7 +505,7 @@ func (h *ProductHandler) ApproveRevision(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	userID, _ := httpserver.UserIDFromContext(r.Context())
-	p, err := application.ApproveRevision(r.Context(), h.repo, h.attributeRepo, chi.URLParam(r, "id"), req.Version, userID, decodeUpdatePayload)
+	p, err := application.ApproveRevision(r.Context(), h.repo, h.attributeRepo, chi.URLParam(r, "id"), req.RevisionID, req.Version, userID, decodeUpdatePayload)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
@@ -514,7 +520,7 @@ func (h *ProductHandler) RejectRevision(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	userID, _ := httpserver.UserIDFromContext(r.Context())
-	rej, err := application.RejectRevision(r.Context(), h.repo, chi.URLParam(r, "id"), req.Version, req.Reason, userID)
+	rej, err := application.RejectRevision(r.Context(), h.repo, chi.URLParam(r, "id"), req.RevisionID, req.Version, req.Reason, userID)
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return

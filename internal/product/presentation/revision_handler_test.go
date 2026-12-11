@@ -128,6 +128,7 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 	h := revisionRouter(repo)
 	id := by[domain.ProductStatusPublished].ID()
 	rev := "/products/" + id + "/revision"
+	body := func(rest string) string { return `{"revision_id":"rev-` + id + `",` + rest + `}` }
 
 	if rec := do(t, h, "GET", rev, "", "staff"); rec.Code != http.StatusNotFound {
 		t.Errorf("no revision yet: want 404, got %d", rec.Code)
@@ -141,12 +142,15 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 		{"GET", rev, "", "", http.StatusUnauthorized},
 		{"GET", rev, "", "no-perm", http.StatusForbidden},
 		{"GET", rev, "", "staff", http.StatusOK},
-		{"POST", rev + "/approve", `{"version":1}`, "staff", http.StatusForbidden},
-		{"POST", rev + "/reject", `{"version":1,"reason":"x"}`, "staff", http.StatusForbidden},
-		{"POST", rev + "/approve", `{}`, "admin", http.StatusBadRequest}, // version required
-		{"POST", rev + "/reject", `{"version":1,"reason":"  "}`, "admin", http.StatusBadRequest},
-		{"POST", rev + "/reject", `{"version":1,"reason":"sai giá"}`, "admin", http.StatusOK},
-		{"POST", rev + "/approve", `{"version":1}`, "admin", http.StatusBadRequest}, // rejected: back with staff
+		{"POST", rev + "/approve", body(`"version":1`), "staff", http.StatusForbidden},
+		{"POST", rev + "/reject", body(`"version":1,"reason":"x"`), "staff", http.StatusForbidden},
+		{"POST", rev + "/approve", `{}`, "admin", http.StatusBadRequest},
+		{"POST", rev + "/approve", `{"version":1}`, "admin", http.StatusBadRequest}, // revision_id required
+		{"POST", rev + "/approve", body(`"x":1`), "admin", http.StatusBadRequest},   // version required
+		{"POST", rev + "/approve", `{"revision_id":"cu","version":1}`, "admin", http.StatusConflict},
+		{"POST", rev + "/reject", body(`"version":1,"reason":"  "`), "admin", http.StatusBadRequest},
+		{"POST", rev + "/reject", body(`"version":1,"reason":"sai giá"`), "admin", http.StatusOK},
+		{"POST", rev + "/approve", body(`"version":1`), "admin", http.StatusBadRequest}, // rejected: back with staff
 	} {
 		if rec := do(t, h, c.method, c.path, c.body, c.token); rec.Code != c.want {
 			t.Errorf("%s %s as %q: want %d, got %d %s", c.method, c.path, c.token, c.want, rec.Code, rec.Body.String())
@@ -158,7 +162,7 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 
 	// Staff edits again → pending; admin approves → applied, gone.
 	putWithReview(t, h, "/products/"+id, `{"name":"Sửa lại"}`, "staff")
-	if rec := do(t, h, "POST", rev+"/approve", `{"version":2}`, "admin"); rec.Code != http.StatusOK {
+	if rec := do(t, h, "POST", rev+"/approve", body(`"version":2`), "admin"); rec.Code != http.StatusOK {
 		t.Fatalf("admin approve: want 200, got %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := do(t, h, "GET", rev, "", "staff"); rec.Code != http.StatusNotFound {
