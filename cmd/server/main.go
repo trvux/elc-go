@@ -62,6 +62,7 @@ import (
 	redirectapplication "github.com/trvux/elc-go/internal/redirect/application"
 	redirectinfra "github.com/trvux/elc-go/internal/redirect/infrastructure"
 	redirectpresentation "github.com/trvux/elc-go/internal/redirect/presentation"
+	reviewapplication "github.com/trvux/elc-go/internal/review/application"
 	reviewinfra "github.com/trvux/elc-go/internal/review/infrastructure"
 	reviewpresentation "github.com/trvux/elc-go/internal/review/presentation"
 	serviceinfra "github.com/trvux/elc-go/internal/service/infrastructure"
@@ -287,6 +288,14 @@ func main() {
 
 	reviewRepo := reviewinfra.NewPostgresReviewRepository(pool)
 	reviewHandler := reviewpresentation.NewReviewHandler(reviewRepo)
+	// A new review is told to the admins who linked their own Zalo (elc-go#56). Without a bot
+	// token there is nobody to tell and reviews work as before.
+	if alertCfg.ZaloToken != "" {
+		reviewHandler.WithNotifier(reviewapplication.NewReviewNotifier(zaloStaffChat{
+			to:  zaloLinkRepo.ZaloRecipients,
+			bot: zalobot.New(alert.ZaloAPIBase, alertCfg.ZaloToken, &http.Client{}),
+		}.plain(), log))
+	}
 	reviewpresentation.RegisterRoutes(router, reviewHandler, tokenIssuer)
 
 	faqRepo := faqinfra.NewPostgresFAQRepository(pool)
@@ -470,6 +479,16 @@ type zaloStaffChat struct {
 }
 
 func (z zaloStaffChat) Recipients(ctx context.Context) ([]string, error) { return z.to(ctx) }
+
+// plain adapts the chat to the plain-text sends of the review notice.
+func (z zaloStaffChat) plain() plainChat { return plainChat{z} }
+
+type plainChat struct{ z zaloStaffChat }
+
+func (p plainChat) Recipients(ctx context.Context) ([]string, error) { return p.z.Recipients(ctx) }
+func (p plainChat) Send(ctx context.Context, chatID, text string) error {
+	return p.z.bot.SendMessage(ctx, chatID, text)
+}
 
 func (z zaloStaffChat) Send(ctx context.Context, chatID string, msg zalobot.Rich) error {
 	return z.bot.SendRich(ctx, chatID, msg)
