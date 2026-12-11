@@ -32,8 +32,25 @@ esac
 EOF
 cat >"$work/curl" <<'EOF'
 #!/usr/bin/env bash
+case "$*" in
+  *'%{http_code}'*) # a probe: answer by URL, never counts as a message
+    echo "PROBE: $*" >>"$FAKE_CURL_LOG"
+    case "$*" in
+      *public.test*) printf '%s' "${FAKE_CODE_PUBLIC:-200}" ;;
+      *) printf '%s' "${FAKE_CODE_LOCAL:-200}" ;;
+    esac
+    [ "${FAKE_CODE_LOCAL:-200}" = 000 ] && [ "${*#*public.test}" = "$*" ] && exit 7
+    [ "${FAKE_CODE_PUBLIC:-200}" = 000 ] && [ "${*#*public.test}" != "$*" ] && exit 7
+    exit 0 ;;
+esac
 { echo "ARGS: $*"; sed 's/^/STDIN: /'; } >>"$FAKE_CURL_LOG" 2>/dev/null </dev/stdin
 EOF
+cat >"$work/df" <<'EOF'
+#!/usr/bin/env bash
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/vda1 100 ${FAKE_DISK_PCT:-40} 60 ${FAKE_DISK_PCT:-40}% /"
+EOF
+chmod +x "$work/df"
 chmod +x "$work/docker" "$work/curl"
 
 # run SECONDS: runs the watchdog for that long, then stops it. Sets $out (its stderr) and $code.
@@ -41,6 +58,7 @@ run() {
   : >"$work/curl.log"
   FAKE_PIDFILE="$work/pid" READ_TICK=1 ALIVE_AFTER=1 LOST_BACKOFF=0 LOST_FILE="$work/lost" FAKE_EVENTS="$work/events" FAKE_CURL_LOG="$work/curl.log" DOCKER="$work/docker" CURL="$work/curl" \
     GRACE=2 ENV_FILE=/nonexistent STATE_FILE="$work/state" \
+    WEB_URL=http://web.test:3000/ WEB_PUBLIC_URL=https://public.test/ DF="$work/df" PROBE_EVERY=1 PROBE_GRACE=2 \
     ZALO_BOT_TOKEN=$TOKEN ALERT_ZALO_CHAT_IDS="chat-a" ADMIN_EMAILS="boss@x.vn:super_admin,staff@x.vn:user" \
     SMTP_HOST=smtp.test SMTP_PORT=587 SMTP_USERNAME=u SMTP_PASSWORD=$PASSWORD SMTP_FROM=no-reply@x.vn \
     bash "$here/alert-watchdog.sh" 2>"$work/err" &
@@ -201,5 +219,73 @@ done
 check "no stray sleep is left by the hang test" "$(is "$stray" 0)"
 
 echo
+
+# --- web and disk probes (elc-go#9). Docker stays healthy in every case below.
+probes_clean() { rm -f "$work/state" "$work/state".*; }
+events "sleep 0"
+probes_clean
+run 6
+check "all good: a quiet run sends nothing" "$(is "$(zalo)$(mail)" "00")"
+
+probes_clean
+FAKE_CODE_LOCAL=502 run 6
+check "web (Next) answering 502 for the grace sends one zalo and one mail" "$(is "$(zalo) $(mail)" "1 1")"
+grep -q 'trang web' "$work/curl.log" && grep -q 'boss@x.vn' "$work/curl.log" && ! grep -q 'staff@x.vn' "$work/curl.log"
+check "it says the web is down and goes to admins only" "$(is "$?" 0)"
+
+probes_clean
+FAKE_CODE_LOCAL=000 run 6
+check "web not answering at all (connection refused) alerts too" "$(is "$(zalo) $(mail)" "1 1")"
+
+probes_clean
+FAKE_CODE_LOCAL=404 run 6
+check "a 404 from Next is not an outage" "$(is "$(zalo)$(mail)" "00")"
+
+probes_clean
+FAKE_CODE_PUBLIC=000 run 6
+check "web fine inside but unreachable from outside alerts once" "$(is "$(zalo) $(mail)" "1 1")"
+grep -q 'bên ngoài' "$work/curl.log"
+check "and says it is the outside view" "$(is "$?" 0)"
+
+probes_clean
+FAKE_CODE_LOCAL=502 run 6
+before=$(zalo)
+check "the web outage alerted once" "$(is "$before" 1)"
+check "the web outage state is remembered" "$(is "$(cat "$work/state.web" 2>/dev/null)" alerted)"
+
+# an outage that lasts: a restart of the watchdog must not alert again
+FAKE_CODE_LOCAL=502 run 6
+check "restart during the same outage sends nothing new" "$(is "$(zalo) $(mail)" "0 0")"
+
+# recovery after an alert
+probes_clean
+echo alerted >"$work/state.web"
+run 4
+check "web back after an alert sends one recovery" "$(is "$(zalo) $(mail)" "1 1")"
+check "recovery clears the web state" "$(is "$(cat "$work/state.web")" ok)"
+
+probes_clean
+FAKE_DISK_PCT=93 run 6
+check "disk at 93% (limit 90) alerts once" "$(is "$(zalo) $(mail)" "1 1")"
+grep -q 'đĩa' "$work/curl.log"
+check "and says disk" "$(is "$?" 0)"
+
+probes_clean
+FAKE_DISK_PCT=89 run 6
+check "disk at 89% does not alert" "$(is "$(zalo)$(mail)" "00")"
+
+probes_clean
+echo alerted >"$work/state.disk"
+FAKE_DISK_PCT=88 run 4
+check "disk at 88% after an alert is not yet recovered (needs 5 points under the limit)" "$(is "$(zalo)$(mail)" "00")"
+probes_clean
+echo alerted >"$work/state.disk"
+FAKE_DISK_PCT=80 run 4
+check "disk back to 80% sends one recovery" "$(is "$(zalo) $(mail)" "1 1")"
+
+probes_clean
+FAKE_DISK_PCT=93 FAKE_CODE_LOCAL=502 run 6
+check "two problems at once: one message each, not a flood" "$(is "$(zalo) $(mail)" "2 2")"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

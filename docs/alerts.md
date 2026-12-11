@@ -5,7 +5,7 @@ Xem danh sách thật đang áp dụng: `GET /admin/alerts/recipients` (admin, s
 ## Cảnh báo gồm gì
 
 - **Định tuyến** (Go báo): Next không nghe luồng định tuyến (`next_missing`), Next giữ bảng cũ (`next_stale`), Go không đọc được bảng `urls` (`go_read`). Gửi một lần khi hỏng, một lần khi hồi phục.
-- **Go chết** (script `deploy/alert-watchdog.sh` trên máy chủ, ngoài Go): xem `deploy/alert-watchdog.md`.
+- **Go chết, web (Next) sập hoặc không vào được từ bên ngoài, ổ đĩa đầy** (script `deploy/alert-watchdog.sh` trên máy chủ, ngoài Go): xem `deploy/alert-watchdog.md`.
 - Tin **hồ sơ khách mới** (lead) là việc khác, theo `CanReceiveLeadNotices` (mọi vai nhân viên), không nằm trong tài liệu này.
 
 ## Ai nhận, ở đâu quyết định
@@ -31,5 +31,5 @@ Hai trạng thái trên trang cần phân biệt: kênh **chưa cấu hình** (e
 
 ## Giới hạn đã biết
 
-- Script watchdog (Go chết) chỉ đọc `ADMIN_EMAILS` cho email, và `ALERT_ZALO_CHAT_IDS` cộng Zalo đã gắn trong DB cho Zalo. Admin chỉ có trong DB không nhận **email** khi Go chết (Go không còn chạy để đọc DB cho nó).
+- Script watchdog (Go chết, web sập, đĩa đầy) chỉ đọc `ADMIN_EMAILS` cho email, và `ALERT_ZALO_CHAT_IDS` cộng Zalo đã gắn trong DB cho Zalo. Admin chỉ có trong DB không nhận **email** khi Go chết (Go không còn chạy để đọc DB cho nó).
 - Kênh email gửi tối đa khoảng 10 người trong hạn của kênh; nhiều hơn thì người cuối có thể bị cắt (có log).
