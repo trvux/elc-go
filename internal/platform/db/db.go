@@ -64,12 +64,14 @@ func poolConfig(dsn string, getenv func(string) string) (*pgxpool.Config, error)
 		config.MaxConns = maxConns
 	}
 
-	// The DB is reached through Supabase's transaction-mode pooler (PgBouncer),
-	// which does not preserve session state across pooled connections. pgx's
-	// default mode caches named prepared statements per connection, which
-	// collides under the pooler ("prepared statement already exists").
-	// Simple protocol sends plain queries instead, which is what a
-	// transaction-mode pooler requires. See ARCHITECTURE.md section 7.
+	// Simple protocol: plain queries, no per-connection prepared statements. It was chosen when
+	// the DB sat behind Supabase's transaction-mode pooler (PgBouncer), where cached statements
+	// collide ("prepared statement already exists"). Postgres is now reached directly, so the pooler
+	// reason is gone, but the setting is KEPT on purpose (elc-go#7, measured 2026-12-12): the
+	// product-list query ran at ~4.5k q/s with p50 ~0.8 ms in both this mode and
+	// QueryExecModeCacheStatement, so switching buys nothing measurable, and the repositories
+	// marshal JSON and image arrays by hand because this mode cannot infer those types.
+	// Revisit only with a measured reason.
 	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
 
 	return config, nil
