@@ -18,14 +18,21 @@ import (
 	"strings"
 )
 
-// LogoCID is the Content-ID the HTML uses for the logo; the sender attaches LogoPNG under it, so
-// the logo shows without the reader loading remote images. The mark is elc-temp/public/logo/logo.svg
-// at 160px (shown at 40px, sharp on 3x screens). Its blue is too dark on a dark page, so it always
-// sits on a white plate (the project's own note on the logo in dark mode, design-system/GAPS.md).
-const LogoCID = "elc-logo"
+// The logo is elc-temp/public/logo/logo.svg as a transparent PNG at 160px (shown at 36px, sharp
+// on 3x screens). The sender attaches both files under these Content-IDs, so the logo shows without
+// the reader loading remote images. LogoPNG keeps the brand colours for the light theme.
+// LogoDarkPNG is the same mark with its blue (#243F95, almost invisible on the dark page) lightened
+// to #8FA6F0, shown only when the device theme is dark; the yellow is untouched.
+const (
+	LogoCID     = "elc-logo"
+	LogoDarkCID = "elc-logo-dark"
+)
 
 //go:embed elc-logo.png
 var LogoPNG []byte
+
+//go:embed elc-logo-dark.png
+var LogoDarkPNG []byte
 
 // Tone picks the colour of a Notice.
 type Tone int
@@ -102,7 +109,7 @@ const darkCSS = `@media (prefers-color-scheme: dark){` +
 	`.tn{background:#232522!important}` +
 	`.hero{background:#ececea!important}.hx{color:#10120f!important}.hm{color:#62645e!important}` +
 	`.b1{background:#10120f!important}.b1a{color:#ececea!important}` +
-	`.b2{background:#d6d6d2!important}.b2a{color:#10120f!important}.wr{color:#8a5a00!important}.br{color:#b3261e!important}}`
+	`.b2{background:#d6d6d2!important}.b2a{color:#10120f!important}.lgl{display:none!important}.lgd{display:block!important}.wr{color:#8a5a00!important}.br{color:#b3261e!important}}`
 
 // Render returns the plain-text body and the HTML body.
 func Render(m Message) (text, htmlBody string) {
@@ -182,7 +189,6 @@ func safeHref(raw string) (string, bool) {
 // name in its footer, the head office on /thong-tin, the Zalo number in elc-temp/v2/lib/site.ts
 // (ZALO), the policy page /chinh-sach-thu-thap-va-xu-ly-du-lieu-ca-nhan. Change one, change it here.
 const (
-	brandName     = "Điện máy ELC"
 	footerName    = "Công ty Cổ phần Giải pháp Công nghệ Thương mại Dịch vụ ELC"
 	footerAddress = "Trụ sở: 577/15/8 Vườn Lài, KP2, An Phú Đông, TP.HCM"
 	footerZalo    = "Zalo 0789 978 898"
@@ -227,7 +233,7 @@ func RenderHTML(m Message) string {
 		fmt.Fprintf(&hero, `<div style="margin:0 0 20px;font-size:12px;line-height:16px;letter-spacing:.14em;font-weight:500;">%s</div>`, tag)
 	}
 	if m.Title != "" {
-		fmt.Fprintf(&hero, `<h1 class="hx" style="margin:0 0 12px;font-size:30px;line-height:38px;font-weight:400;letter-spacing:-.03em;color:%s;">%s</h1>`, heroInk, esc(m.Title))
+		fmt.Fprintf(&hero, `<h1 class="hx" style="margin:0 0 12px;font-size:28px;line-height:36px;font-weight:400;letter-spacing:-.03em;color:%s;">%s</h1>`, heroInk, esc(m.Title))
 	}
 	rest := m.Paragraphs
 	sub := ""
@@ -293,30 +299,32 @@ func RenderHTML(m Message) string {
 	return b.String()
 }
 
-// header: the logo on a white plate and the brand name at the left, what the mail is at the
-// right. It sits on the page, outside the tiles, so the first tile is the mail's own subject.
+// header: the bare logo at the left, what the mail is at the right, on the page outside the tiles
+// so the first tile is the mail's own subject. Level with the tiles' edges.
 func header(kind string) string {
 	right := ""
 	if kind != "" {
 		right = fmt.Sprintf(`<td align="right" valign="middle" class="mu" style="font-family:%s;font-size:13px;line-height:16px;color:%s;">%s</td>`, sans, muted, esc(kind))
 	}
-	return fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;"><tr>`+
-		`<td width="52" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:12px;padding:4px;"><img src="cid:%s" width="40" height="40" alt="ELC" style="display:block;width:40px;height:40px;border:0;"></td></tr></table></td>`+
-		`<td valign="middle" class="tx" style="font-family:%s;font-size:16px;line-height:20px;font-weight:500;color:%s;">%s</td>%s</tr></table>`, LogoCID, sans, ink, brandName, right)
+	img := func(cid, cls, hide string) string {
+		return fmt.Sprintf(`<img class="%s" src="cid:%s" width="36" height="36" alt="ELC" style="display:%s;width:36px;height:36px;border:0;">`, cls, cid, hide)
+	}
+	return fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;"><tr>`+
+		`<td valign="middle" style="font-size:0;line-height:0;">%s%s</td>%s</tr></table>`, img(LogoCID, "lgl", "block"), img(LogoDarkCID, "lgd", "none"), right)
 }
 
 // footer: why this copy exists and who it went to, how to reach ELC, the legal name and address.
-// Small and muted, on the page under the last tile.
+// Small and muted, flush with the tiles' edges, under the last tile.
 func footer(m Message) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `<div class="mu ln" style="margin:24px 12px 0;padding-top:16px;border-top:1px solid %s;font-family:%s;font-size:12px;line-height:20px;color:%s;">`, line, sans, muted)
+	fmt.Fprintf(&b, `<div class="mu ln" style="margin:28px 0 0;padding-top:20px;border-top:1px solid %s;font-family:%s;font-size:12px;line-height:20px;color:%s;">`, line, sans, muted)
 	if m.Recipient != "" && m.Reason != "" {
-		fmt.Fprintf(&b, `<p style="margin:0 0 12px;">Mail này gửi tới <a class="mu" href="mailto:%s" style="color:%s;text-decoration:underline;">%s</a> vì %s.</p>`, esc(m.Recipient), muted, esc(m.Recipient), esc(m.Reason))
+		fmt.Fprintf(&b, `<p style="margin:0 0 16px;">Mail này gửi tới <a class="mu" href="mailto:%s" style="color:%s;text-decoration:underline;">%s</a> vì %s.</p>`, esc(m.Recipient), muted, esc(m.Recipient), esc(m.Reason))
 	}
 	link := func(href, label string) string {
-		return fmt.Sprintf(`<a class="tx" href="%s" style="color:%s;font-weight:500;text-decoration:none;">%s</a>`, href, ink, label)
+		return fmt.Sprintf(`<a class="tx" href="%s" style="color:%s;font-weight:500;text-decoration:none;white-space:nowrap;">%s</a>`, href, ink, label)
 	}
-	fmt.Fprintf(&b, `<p style="margin:0 0 12px;">%s &nbsp;|&nbsp; %s &nbsp;|&nbsp; %s</p>`, link(zaloHref, footerZalo), link(siteURLHref, "dienmayelc.com.vn"), link(policyHref, "Chính sách dữ liệu cá nhân"))
+	fmt.Fprintf(&b, `<p style="margin:0 0 16px;">%s &nbsp;·&nbsp; %s &nbsp;·&nbsp; %s</p>`, link(zaloHref, footerZalo), link(siteURLHref, "Website"), link(policyHref, "Chính sách dữ liệu"))
 	fmt.Fprintf(&b, `<p style="margin:0;">%s<br>%s</p></div>`, footerName, footerAddress)
 	return b.String()
 }

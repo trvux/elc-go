@@ -89,7 +89,7 @@ func TestRender_FollowsTheDeviceTheme(t *testing.T) {
 
 func TestRender_HasHeaderWithLogoAndFooterWithContact(t *testing.T) {
 	text, page := Render(Message{Kind: "Khách mới", Title: "x"})
-	for _, want := range []string{`src="cid:elc-logo"`, "Khách mới", "0789 978 898", "dienmayelc.com.vn"} {
+	for _, want := range []string{`src="cid:elc-logo"`, `src="cid:elc-logo-dark"`, "Khách mới", "0789 978 898", "dienmayelc.com.vn"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("HTML missing %q", want)
 		}
@@ -105,7 +105,7 @@ func TestRender_HasHeaderWithLogoAndFooterWithContact(t *testing.T) {
 func TestRender_FooterSaysWhoGotItAndWhy(t *testing.T) {
 	text, page := Render(Message{Title: "x", Recipient: "a@example.com", Reason: "bạn là người nhận tin khách mới của ELC",
 		Sections: []Section{{Heading: "Nếu không phải bạn", Body: "Bỏ qua."}}})
-	for _, want := range []string{"a@example.com", "bạn là người nhận tin khách mới của ELC", "Nếu không phải bạn", "577/15/8 Vườn Lài", "zalo.me/0789978898", "Điện máy ELC"} {
+	for _, want := range []string{"a@example.com", "bạn là người nhận tin khách mới của ELC", "Nếu không phải bạn", "577/15/8 Vườn Lài", "zalo.me/0789978898", "Công ty Cổ phần Giải pháp"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("HTML missing %q", want)
 		}

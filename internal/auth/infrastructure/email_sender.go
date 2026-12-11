@@ -226,7 +226,12 @@ func buildMultipart(from, to, subject, text, page string) string {
 	// remote image load.
 	fmt.Fprintf(&b, "--%s\r\nContent-Type: multipart/related; boundary=%q\r\n\r\n", outer, inner)
 	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n%s\r\n", inner, quoted(page))
-	fmt.Fprintf(&b, "--%s\r\nContent-Type: image/png; name=\"elc-logo.png\"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <%s>\r\nContent-Disposition: inline; filename=\"elc-logo.png\"\r\n\r\n%s\r\n", inner, mailhtml.LogoCID, wrap76(base64.StdEncoding.EncodeToString(mailhtml.LogoPNG)))
+	for _, img := range []struct {
+		cid  string
+		data []byte
+	}{{mailhtml.LogoCID, mailhtml.LogoPNG}, {mailhtml.LogoDarkCID, mailhtml.LogoDarkPNG}} {
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: image/png; name=\"%s.png\"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <%s>\r\nContent-Disposition: inline; filename=\"%s.png\"\r\n\r\n%s\r\n", inner, img.cid, img.cid, img.cid, wrap76(base64.StdEncoding.EncodeToString(img.data)))
+	}
 	fmt.Fprintf(&b, "--%s--\r\n--%s--\r\n", inner, outer)
 	return b.String()
 }
