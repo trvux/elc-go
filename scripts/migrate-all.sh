@@ -51,8 +51,18 @@ if [ -z "${DATABASE_URL:-}" ]; then
   exit 1
 fi
 
-for dir in "$BASE_DIR"/internal/*/migrations; do
-  mod=$(basename "$(dirname "$dir")")
+# Order comes from scripts/migrate-order.txt (elc-go#19). A checkout without it (or without the
+# helper) falls back to alphabetical order with a warning, so a deploy never breaks on this alone;
+# production already has every table, so the order only matters on an empty database.
+if [ -x "$BASE_DIR/scripts/migrate-modules.sh" ] && modules=$("$BASE_DIR/scripts/migrate-modules.sh" "$BASE_DIR"); then
+  :
+else
+  echo "migrate-all: WARNING: no usable scripts/migrate-order.txt, using alphabetical order" >&2
+  modules=$(for d in "$BASE_DIR"/internal/*/migrations; do basename "$(dirname "$d")"; done)
+fi
+
+for mod in $modules; do
+  dir="$BASE_DIR/internal/$mod/migrations"
   table="schema_migrations_$(echo "$mod" | tr '-' '_')"
   echo "migrate-all: $mod"
   docker run --rm --network "$NETWORK" \

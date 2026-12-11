@@ -29,7 +29,8 @@ migrate-force:
 	@migrate -path internal/$(module)/migrations -database "$(DATABASE_URL)?x-migrations-table=$(migrations_table)&$(migrate_ssl)" force $(version)
 
 # Applies pending migrations for every module that has a migrations/
-# directory, in one shot. Idempotent — golang-migrate only applies versions
+# directory, in one shot, in the order of scripts/migrate-order.txt (a database
+# built from empty needs that order: elc-go#19). Idempotent — golang-migrate only applies versions
 # newer than each module's own schema_migrations_<module> table (see
 # `migrations_table` above), so running this against an already-up-to-date
 # DB is a safe no-op. Use this locally after `git pull` brings in migration
@@ -37,11 +38,10 @@ migrate-force:
 # scripts/migrate-all.sh.
 migrate-up-all:
 	@set -e; \
-	for dir in internal/*/migrations; do \
-		mod=$$(basename $$(dirname $$dir)); \
+	for mod in $$(scripts/migrate-modules.sh); do \
 		table=schema_migrations_$$(echo $$mod | tr '-' '_'); \
 		echo "==> $$mod"; \
-		migrate -path $$dir -database "$(DATABASE_URL)?x-migrations-table=$$table&$(migrate_ssl)" up; \
+		migrate -path internal/$$mod/migrations -database "$(DATABASE_URL)?x-migrations-table=$$table&$(migrate_ssl)" up; \
 	done
 
 run:

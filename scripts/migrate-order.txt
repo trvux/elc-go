@@ -1,0 +1,25 @@
+# Thứ tự áp migration theo module, một dòng một module (elc-go#19).
+# Migration chia theo module và có khoá ngoại chéo module, nên thứ tự chữ cái không dựng được
+# database trống. `redirect` luôn cuối: nó gắn trigger lên bảng của các module khác.
+# Thêm module mới: thêm một dòng ở đúng chỗ phụ thuộc. Module thiếu ở đây thì mọi script báo lỗi.
+auth
+branch
+brand
+contact
+event
+faq
+group
+hp-page
+page
+settings
+category
+news
+project-type
+recently-viewed
+service
+product
+project
+review
+attribute
+inquiry
+redirect
