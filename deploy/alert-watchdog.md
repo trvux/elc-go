@@ -6,6 +6,20 @@ Go không thể tự báo khi nó chết, nên việc này chạy trên máy ch�
 
 Script đọc `/var/www/elc-go/.env`, không in token hay mật khẩu, và đưa chúng cho `curl` qua stdin chứ không qua tham số dòng lệnh. Trạng thái "đã báo" lưu ở `/var/lib/elc-alert-watchdog/state` để chạy lại dịch vụ không báo trùng.
 
+## Web (Next) và ổ đĩa (elc-go#9)
+
+Cùng script, cùng đường gửi (Zalo và email cho admin), mỗi phút một vòng kiểm nhẹ (vài lệnh `curl` và một `df`, không dịch vụ thêm):
+
+| Kiểm | Báo khi | Hồi phục |
+|---|---|---|
+| Web trong máy: `WEB_URL` (mặc định `http://127.0.0.1:3000/`, nơi nginx chuyển tới Next) | không trả lời hoặc 5xx suốt `PROBE_GRACE` (120 giây) | trả lời lại, 2xx đến 4xx đều tính là sống |
+| Web từ bên ngoài: `WEB_PUBLIC_URL` (mặc định `https://dienmayelc.com.vn/`) | như trên; bắt lỗi nginx, chứng chỉ, Cloudflare mà bản trong máy không thấy | như trên |
+| Ổ đĩa `DISK_PATH` (mặc định `/`) | dùng từ `DISK_LIMIT` (90%) trở lên | xuống dưới `DISK_CLEAR` (85%) |
+
+Mỗi kiểm có trạng thái riêng (`$STATE_FILE.web`, `.public`, `.disk`), nên khởi động lại script giữa một sự cố kéo dài không báo trùng. Vấn đề cùng lúc báo mỗi cái một tin.
+
+**Sau khi deploy bản mới của script, phải khởi động lại dịch vụ** để nó chạy bản mới: `sudo systemctl restart elc-alert-watchdog` (deploy chỉ chép file, không restart dịch vụ này).
+
 ## Cài một lần (chủ dự án bảo mới làm; cần root)
 
 1. Bảo đảm repo trên máy chủ có thư mục `deploy/` (cùng chỗ với `internal/`): `ls /var/www/elc-go/deploy/alert-watchdog.sh`, rồi `chmod +x` nó.
@@ -25,6 +39,6 @@ Script đọc `/var/www/elc-go/.env`, không in token hay mật khẩu, và đư
 
 ## Giới hạn
 
-- Chỉ theo dõi container `elc-go`; đổi tên bằng biến `CONTAINER`.
+- Theo dõi container `elc-go` (đổi tên bằng biến `CONTAINER`), web và ổ đĩa như trên. Chưa theo dõi RAM, CPU hay Postgres riêng.
 - SMTP cổng 465 dùng `smtps://`, cổng khác dùng STARTTLS (`--ssl-reqd`).
 - Chưa kiểm gửi Zalo và email thật từ script này.

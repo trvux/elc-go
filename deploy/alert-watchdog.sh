@@ -3,6 +3,8 @@
 # a dead Go cannot report itself. It listens to Docker events (no timer, no cron) and sends one
 # Zalo message and one email after the container has been unhealthy or gone for GRACE seconds.
 #
+# Also watches the web app and the disk (see the probes below).
+#
 # Works with bash 3.2 (macOS) and the server's bash. Never prints the token or the password.
 # Settings come from the environment (tests set them) or from ENV_FILE (the app's .env).
 set -u
@@ -20,6 +22,17 @@ LOST_BACKOFF=${LOST_BACKOFF:-60} # seconds to wait before exiting when the event
 LOST_FILE=${LOST_FILE:-$STATE_FILE.lost}
 READ_TICK=${READ_TICK:-15}     # seconds between looks at a quiet stream
 ALIVE_AFTER=${ALIVE_AFTER:-10} # a stream that stayed open this long proves docker events works again
+
+# Probes beyond "is Go healthy" (elc-go#9): the web app (Next) seen from inside and from outside,
+# and the disk. Light on purpose: a few curl calls and one df a minute, no extra service.
+WEB_URL=${WEB_URL:-http://127.0.0.1:3000/}                      # Next, as nginx reaches it
+WEB_PUBLIC_URL=${WEB_PUBLIC_URL:-https://dienmayelc.com.vn/}    # the way a customer reaches it
+DF=${DF:-df}
+DISK_PATH=${DISK_PATH:-/}
+DISK_LIMIT=${DISK_LIMIT:-90}   # percent used that raises the alert
+DISK_CLEAR=${DISK_CLEAR:-$((DISK_LIMIT - 5))} # must fall below this to count as recovered
+PROBE_EVERY=${PROBE_EVERY:-60} # seconds between probe rounds
+PROBE_GRACE=${PROBE_GRACE:-120} # a probe must stay bad this long before it alerts
 
 # Read only the keys we need from .env, as plain text: the file is never run as shell, so a
 # password with $ ( ; or a backtick cannot break or hijack this script.
@@ -152,6 +165,77 @@ save() {
   if [ "$alerted" = 1 ]; then echo alerted; else echo ok; fi >"$STATE_FILE" 2>/dev/null || log "cannot write the state file"
 }
 
+# --- web and disk probes. Each probe has its own state (like Go's): in memory plus a file, so a
+# watchdog restart during a long outage does not alert twice.
+TEXT_WEB_DOWN="Web ELC: trang web (Next) không trả lời hoặc báo lỗi máy chủ trong ${PROBE_GRACE} giây. Hãy mở thử trang chủ. Đã báo kỹ thuật."
+TEXT_WEB_UP="Web ELC: trang web (Next) đã hoạt động lại."
+TEXT_PUBLIC_DOWN="Web ELC: không vào được trang web từ bên ngoài (qua tên miền) trong ${PROBE_GRACE} giây, dù máy chủ có thể vẫn chạy. Hãy mở thử trang chủ. Đã báo kỹ thuật."
+TEXT_PUBLIC_UP="Web ELC: đã vào được trang web từ bên ngoài trở lại."
+TEXT_DISK_UP="Web ELC: ổ đĩa máy chủ đã xuống dưới mức báo động."
+
+for _n in web public disk; do
+  eval "since_$_n=-1; alerted_$_n=0"
+  if [ -r "$STATE_FILE.$_n" ] && [ "$(cat "$STATE_FILE.$_n" 2>/dev/null)" = alerted ]; then eval "alerted_$_n=1"; fi
+done
+
+probe_save() { # probe_save NAME 1|0
+  mkdir -p "$(dirname "$STATE_FILE")" 2>/dev/null
+  if [ "$2" = 1 ]; then echo alerted; else echo ok; fi >"$STATE_FILE.$1" 2>/dev/null || log "cannot write the $1 state file"
+}
+
+# probe_apply NAME BAD(1|0) DOWN_TEXT UP_TEXT
+probe_apply() {
+  local n=$1 badnow=$2 since al
+  eval "since=\$since_$n; al=\$alerted_$n"
+  if [ "$badnow" = 1 ]; then
+    [ "$since" = -1 ] && since=$SECONDS
+    if [ "$al" = 0 ] && [ $((SECONDS - since)) -ge "$PROBE_GRACE" ]; then
+      al=1
+      probe_save "$n" 1
+      notify "$3"
+    fi
+  else
+    since=-1
+    if [ "$al" = 1 ]; then
+      al=0
+      probe_save "$n" 0
+      notify "$4"
+    fi
+  fi
+  eval "since_$n=$since; alerted_$n=$al"
+}
+
+# http_bad URL: 1 when nothing answers or the answer is a server error (5xx). A 404 or a redirect
+# means the app is alive.
+http_bad() {
+  local code
+  code=$("$CURL" -s -o /dev/null -m 10 -w '%{http_code}' "$1" 2>/dev/null) || code=000
+  case $code in 000 | 5??) echo 1 ;; *) echo 0 ;; esac
+}
+
+disk_pct() { "$DF" -P "$DISK_PATH" 2>/dev/null | awk 'NR==2 {gsub("%", "", $5); print $5}'; }
+
+last_probe=-$PROBE_EVERY
+run_probes() {
+  [ $((SECONDS - last_probe)) -ge "$PROBE_EVERY" ] || return 0
+  last_probe=$SECONDS
+  # While the Go alert is open the pages that need Go fail too: that is the same outage, not a
+  # second one, so the web probes wait until Go is back (then they judge from a clean start).
+  if [ "$alerted" = 0 ]; then
+    probe_apply web "$(http_bad "$WEB_URL")" "$TEXT_WEB_DOWN" "$TEXT_WEB_UP"
+    probe_apply public "$(http_bad "$WEB_PUBLIC_URL")" "$TEXT_PUBLIC_DOWN" "$TEXT_PUBLIC_UP"
+  else
+    since_web=-1
+    since_public=-1
+  fi
+  local pct dbad=0
+  pct=$(disk_pct)
+  case $pct in '' | *[!0-9]*) log "disk: cannot read usage"; return 0 ;; esac
+  if [ "$pct" -ge "$DISK_LIMIT" ]; then dbad=1; fi
+  if [ "$alerted_disk" = 1 ] && [ "$pct" -ge "$DISK_CLEAR" ]; then dbad=1; fi
+  probe_apply disk "$dbad" "Web ELC: ổ đĩa máy chủ đã dùng ${pct}% (báo động từ ${DISK_LIMIT}%). Nếu đầy, web và cơ sở dữ liệu sẽ dừng. Đã báo kỹ thuật." "$TEXT_DISK_UP"
+}
+
 # Open the event stream first, then look at the state now, so nothing falls between the two.
 exec 3< <("$DOCKER" events --filter "container=$CONTAINER" --filter event=health_status \
   --filter event=die --filter event=start --filter event=stop \
@@ -181,9 +265,11 @@ case $now in
 esac
 
 while true; do
+  run_probes
   if [ "$bad" = 1 ] && [ "$alerted" = 0 ]; then
     wait=$((deadline - SECONDS))
     [ "$wait" -lt 1 ] && wait=1
+    [ "$wait" -gt "$READ_TICK" ] && wait=$READ_TICK
     read -r -t "$wait" line <&3
   else
     read -r -t "$READ_TICK" line <&3

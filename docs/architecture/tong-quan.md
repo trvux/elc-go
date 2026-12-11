@@ -101,7 +101,7 @@ Code chia theo **module nghiệp vụ** (`internal/<module>`), mỗi module có 
 
 - Một máy chủ, một database: không dự phòng nóng; khôi phục bằng bản sao lưu.
 - Watchdog (Go chết) chỉ đọc `ADMIN_EMAILS` cho email, không đọc database.
-- Chưa có cảnh báo khi web (Next) sập hoặc đĩa đầy (elc-go#9, cần quyết định).
+- Cảnh báo web (Next) sập và đĩa đầy do watchdog đảm nhiệm (`deploy/alert-watchdog.md`); chưa theo dõi RAM, CPU, Postgres riêng.
 - Bảng `urls` và router là nguồn duy nhất của URL; không thêm luật URL ở nginx hay code khác (`routing/`).
 
 ## Đã kiểm trên máy chủ (12/12/2026, lệnh chỉ đọc)
