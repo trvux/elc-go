@@ -33,6 +33,10 @@ const (
 	chatTimeout = 5 * time.Second
 	mailTimeout = 25 * time.Second
 
+	recordTimeout = 5 * time.Second
+	// unrecordedHold keeps a lead quiet when the result of sending it could not be written.
+	unrecordedHold = time.Hour
+
 	notifyBatch   = 20
 	notifySubject = "[ELC] Khách mới cần gọi lại"
 	// maxText is the longest message the Zalo Bot API takes; free text is cut well before.
@@ -56,11 +60,13 @@ type InquiryNotifier struct {
 	siteURL string
 	log     *zap.Logger
 	now     func() time.Time
+	// held is the leads not to be touched before a time. Only the Run goroutine uses it.
+	held map[string]time.Time
 }
 
 // NewInquiryNotifier: chat is nil when there is no bot, mail is nil without SMTP.
 func NewInquiryNotifier(store domain.NotificationStore, chat StaffChat, mail Mailer, mailTo []string, siteURL string, log *zap.Logger) *InquiryNotifier {
-	return &InquiryNotifier{store: store, chat: chat, mail: mail, mailTo: mailTo, siteURL: strings.TrimRight(siteURL, "/"), log: log, now: time.Now}
+	return &InquiryNotifier{store: store, chat: chat, mail: mail, mailTo: mailTo, siteURL: strings.TrimRight(siteURL, "/"), log: log, now: time.Now, held: map[string]time.Time{}}
 }
 
 // Run sends what is due, now and then every interval, until ctx ends. The queue is in the
@@ -81,22 +87,37 @@ func (n *InquiryNotifier) Run(ctx context.Context, interval time.Duration) {
 // RunOnce tries every notification that is due. Logs carry the inquiry id only, never the
 // customer's details.
 func (n *InquiryNotifier) RunOnce(ctx context.Context) {
-	// A bug here must not take the server down with it.
-	defer func() {
-		if r := recover(); r != nil {
-			n.log.Error("inquiry notifier panicked", zap.Any("panic", r))
-		}
-	}()
 	due, err := n.store.Due(ctx, n.now(), notifyBatch)
 	if err != nil {
 		n.log.Warn("inquiry notifier: could not read the queue", zap.Error(err))
 		return
 	}
 	for _, item := range due {
-		if err := n.notify(ctx, item); err != nil {
-			n.log.Warn("inquiry notifier: could not record the result", zap.String("inquiry", item.InquiryID), zap.Error(err))
+		// Shutting down: what is left stays in the queue for the next start.
+		if ctx.Err() != nil {
+			return
 		}
+		if n.now().Before(n.held[item.InquiryID]) {
+			continue
+		}
+		n.one(ctx, item)
 	}
+}
+
+// one handles a single lead, so a failure or a bug on it does not stop the others.
+func (n *InquiryNotifier) one(ctx context.Context, item *domain.Notification) {
+	defer func() {
+		if r := recover(); r != nil {
+			n.held[item.InquiryID] = n.now().Add(unrecordedHold)
+			n.log.Error("inquiry notifier panicked", zap.String("inquiry", item.InquiryID), zap.Any("panic", r))
+		}
+	}()
+	if err := n.notify(ctx, item); err != nil {
+		n.held[item.InquiryID] = n.now().Add(unrecordedHold)
+		n.log.Warn("inquiry notifier: could not record the result", zap.String("inquiry", item.InquiryID), zap.Error(err))
+		return
+	}
+	delete(n.held, item.InquiryID)
 }
 
 func (n *InquiryNotifier) notify(ctx context.Context, item *domain.Notification) error {
@@ -108,20 +129,20 @@ func (n *InquiryNotifier) notify(ctx context.Context, item *domain.Notification)
 	// After a day, one person having it is enough: they can call the customer.
 	if complete || (age >= emailAfter && len(item.Delivered) > 0) {
 		n.log.Info("inquiry notification sent", zap.String("inquiry", item.InquiryID), zap.Int("chats", len(item.Delivered)))
-		return n.store.Sent(ctx, item, now)
+		return n.write(ctx, func(w context.Context) error { return n.store.Sent(w, item, now) })
 	}
 	// With nobody on chat, waiting a day would only delay the call.
 	if (nobody && len(item.Delivered) == 0) || age >= emailAfter {
 		err := n.sendMail(ctx, text)
 		if err == nil {
 			n.log.Info("inquiry notification sent by email", zap.String("inquiry", item.InquiryID), zap.String("chat", reason))
-			return n.store.Sent(ctx, item, now)
+			return n.write(ctx, func(w context.Context) error { return n.store.Sent(w, item, now) })
 		}
 		reason += "; email: " + err.Error()
 	}
 	if age >= giveUpAfter {
 		n.log.Error("inquiry notification NOT delivered, giving up", zap.String("inquiry", item.InquiryID), zap.String("reason", reason))
-		return n.store.GiveUp(ctx, item, now, reason)
+		return n.write(ctx, func(w context.Context) error { return n.store.GiveUp(w, item, now, clean(reason)) })
 	}
 
 	wait := retryWaits[min(item.Attempts, len(retryWaits)-1)]
@@ -133,7 +154,19 @@ func (n *InquiryNotifier) notify(ctx context.Context, item *domain.Notification)
 	}
 	item.Attempts++
 	n.log.Warn("inquiry notification will be retried", zap.String("inquiry", item.InquiryID), zap.Duration("in", wait), zap.String("reason", reason))
-	return n.store.Retry(ctx, item, now.Add(wait), reason)
+	return n.write(ctx, func(w context.Context) error { return n.store.Retry(w, item, now.Add(wait), clean(reason)) })
+}
+
+// write records what was sent, which must happen even if the server is stopping.
+func (n *InquiryNotifier) write(ctx context.Context, record func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	return record(ctx)
+}
+
+// clean makes an error text something Postgres accepts.
+func clean(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "")
 }
 
 // sendChat sends to every linked chat that does not have it yet. complete means all of them now

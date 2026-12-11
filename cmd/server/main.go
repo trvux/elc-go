@@ -235,8 +235,12 @@ func main() {
 	}
 	notifyCtx, stopNotify := context.WithCancel(context.Background())
 	defer stopNotify()
-	go inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, alertMailer, alertCfg.EmailTo, appBaseURL, log).
-		Run(notifyCtx, 15*time.Second)
+	notifyDone := make(chan struct{})
+	go func() {
+		defer close(notifyDone)
+		inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, alertMailer, alertCfg.EmailTo, appBaseURL, log).
+			Run(notifyCtx, 15*time.Second)
+	}()
 	// Customer files (drawings, site photos) live in a PRIVATE bucket, separate from the
 	// public image bucket above: no public URL, staff read them through signed links.
 	var fileStore uploaddomain.FileStore
@@ -413,6 +417,12 @@ func main() {
 
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error("graceful shutdown failed", zap.Error(err))
+	}
+	// Let a lead being announced finish and be written down, so it is not sent again after restart.
+	stopNotify()
+	select {
+	case <-notifyDone:
+	case <-shutdownCtx.Done():
 	}
 }
 

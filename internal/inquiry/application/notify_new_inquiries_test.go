@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.uber.org/zap"
 
@@ -186,4 +187,82 @@ func TestInquiryNotifier_GivesUpAfterTwoDays(t *testing.T) {
 	if q.gaveUp != 1 {
 		t.Fatalf("want give up at 48h, got %d", q.gaveUp)
 	}
+}
+
+type brokenQueue struct {
+	*fakeQueue
+	reasons []string
+	ctxErr  error
+}
+
+func (q *brokenQueue) Sent(context.Context, *domain.Notification, time.Time) error {
+	return errors.New("disk full")
+}
+func (q *brokenQueue) Retry(ctx context.Context, _ *domain.Notification, _ time.Time, reason string) error {
+	q.reasons, q.ctxErr = append(q.reasons, reason), ctx.Err()
+	return nil
+}
+
+// A database that can be read but not written must not make the same lead go out every tick.
+func TestInquiryNotifier_UnrecordedResultIsNotResentEveryTick(t *testing.T) {
+	chat := &fakeChat{ids: []string{"a"}}
+	q := &brokenQueue{fakeQueue: &fakeQueue{waiting: []*domain.Notification{notice()}}}
+	n := NewInquiryNotifier(q, chat, nil, nil, "https://elc.test", zap.NewNop())
+	at := created
+	n.now = func() time.Time { return at }
+
+	n.RunOnce(context.Background())
+	at = at.Add(15 * time.Second)
+	n.RunOnce(context.Background())
+	if len(chat.got["a"]) != 1 {
+		t.Fatalf("want one message, got %d", len(chat.got["a"]))
+	}
+}
+
+type funcChat struct {
+	send func(id, text string) error
+}
+
+func (c funcChat) Recipients(context.Context) ([]string, error)  { return []string{"a"}, nil }
+func (c funcChat) Send(_ context.Context, id, text string) error { return c.send(id, text) }
+
+func TestInquiryNotifier_OneBadLeadDoesNotBlockTheNext(t *testing.T) {
+	bad, good := notice(), notice()
+	bad.Name, good.InquiryID = "hỏng", "i2"
+	q := &fakeQueue{waiting: []*domain.Notification{bad, good}}
+	n := NewInquiryNotifier(q, funcChat{func(_, text string) error {
+		if strings.Contains(text, "hỏng") {
+			panic("boom")
+		}
+		return nil
+	}}, nil, nil, "", zap.NewNop())
+	n.RunOnce(context.Background())
+	if q.sent != 1 {
+		t.Fatalf("the second lead must still go out, sent=%d", q.sent)
+	}
+}
+
+// Postgres refuses invalid UTF-8 and NUL, and a deploy cancels the context mid-send; either
+// would lose the record and resend.
+func TestInquiryNotifier_RecordSurvivesOddErrorsAndShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	q := &brokenQueue{fakeQueue: &fakeQueue{waiting: []*domain.Notification{notice()}}}
+	n := NewInquiryNotifier(q, funcChat{func(_, _ string) error {
+		cancel()
+		return errors.New("bad\x00reply\xff")
+	}}, nil, nil, "", zap.NewNop())
+	n.now = func() time.Time { return created }
+	n.RunOnce(ctx)
+
+	if len(q.reasons) != 1 || q.ctxErr != nil {
+		t.Fatalf("result must be recorded after cancel: reasons=%d ctx=%v", len(q.reasons), q.ctxErr)
+	}
+	if !utf8.ValidString(q.reasons[0]) || strings.ContainsRune(q.reasons[0], 0) {
+		t.Errorf("reason not clean: %q", q.reasons[0])
+	}
+}
+
+// Due re-reads the database, where nothing was written: no chat is marked as having it.
+func (q *brokenQueue) Due(context.Context, time.Time, int) ([]*domain.Notification, error) {
+	return []*domain.Notification{notice()}, nil
 }
