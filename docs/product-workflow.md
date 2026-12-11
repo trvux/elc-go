@@ -41,11 +41,13 @@ Vai và quyền: `user` chỉ có `content:write`; `admin` có write, delete, pu
 
 ### a2. Bản sửa chờ duyệt (#95)
 
-Người không có `content:publish` (vai `user`) sửa sản phẩm `published` hoặc `archived`: web giữ bản cũ, bản sửa nằm ở `product_revisions` chờ duyệt (`PUT` trả **202** kèm bản sửa). Sửa `draft`/`proposed`, hoặc người có `content:publish` sửa: lưu thẳng, trả **200** như cũ. `archived` cũng chờ duyệt vì `unarchive` đưa lên lại mà không duyệt.
+**Chỉ bật khi `PUT` có header `X-ELC-Review: 1`** (giao diện mới). Không có header thì lưu thẳng, trả 200 như trước #95, kể cả sản phẩm đang hiện: giao diện cũ chưa có chỗ duyệt. Vì vậy trong lúc chuyển đổi, duyệt **chưa phải chốt chặn**; và bản sửa đang chờ, nếu duyệt sau một lần lưu thẳng, sẽ ghi đè các trường nó chứa. Bỏ header khi chuyển hẳn (elc-temp#171).
+
+Khi có header, người không có `content:publish` (vai `user`) sửa sản phẩm `published` hoặc `archived`: web giữ bản cũ, bản sửa nằm ở `product_revisions` chờ duyệt (`PUT` trả **202** kèm bản sửa). Sửa `draft`/`proposed`, hoặc người có `content:publish` sửa: lưu thẳng, trả **200** như cũ. `archived` cũng chờ duyệt vì `unarchive` đưa lên lại mà không duyệt.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: nhân viên PUT (202)
+    [*] --> pending: nhân viên PUT kèm header (202)
     pending --> pending: sửa tiếp (ghi đè, người sửa sau)
     pending --> applied: quản trị approve (áp payload như PUT thường)
     pending --> rejected: quản trị reject {reason} (ghi product_rejections)

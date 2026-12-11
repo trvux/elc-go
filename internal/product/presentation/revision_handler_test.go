@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -92,7 +93,7 @@ func TestUpdate_ByRoleAndStatus(t *testing.T) {
 
 	// Staff on published or archived: 202 + revision, live untouched.
 	for _, s := range []domain.ProductStatus{domain.ProductStatusPublished, domain.ProductStatusArchived} {
-		rec := do(t, h, "PUT", "/products/"+by[s].ID(), body, "staff")
+		rec := putWithReview(t, h, "/products/"+by[s].ID(), body, "staff")
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("staff PUT %s: want 202, got %d %s", s, rec.Code, rec.Body.String())
 		}
@@ -112,7 +113,7 @@ func TestUpdate_ByRoleAndStatus(t *testing.T) {
 		{"admin", pub.ID()},
 		{"super", pub.ID()},
 	} {
-		if rec := do(t, h, "PUT", "/products/"+c.id, body, c.token); rec.Code != http.StatusOK {
+		if rec := putWithReview(t, h, "/products/"+c.id, body, c.token); rec.Code != http.StatusOK {
 			t.Errorf("%s PUT: want 200, got %d %s", c.token, rec.Code, rec.Body.String())
 		}
 	}
@@ -131,7 +132,7 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 	if rec := do(t, h, "GET", rev, "", "staff"); rec.Code != http.StatusNotFound {
 		t.Errorf("no revision yet: want 404, got %d", rec.Code)
 	}
-	do(t, h, "PUT", "/products/"+id, `{"name":"Tên mới"}`, "staff")
+	putWithReview(t, h, "/products/"+id, `{"name":"Tên mới"}`, "staff")
 
 	for _, c := range []struct {
 		method, path, body, token string
@@ -156,7 +157,7 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 	}
 
 	// Staff edits again → pending; admin approves → applied, gone.
-	do(t, h, "PUT", "/products/"+id, `{"name":"Sửa lại"}`, "staff")
+	putWithReview(t, h, "/products/"+id, `{"name":"Sửa lại"}`, "staff")
 	if rec := do(t, h, "POST", rev+"/approve", `{"version":2}`, "admin"); rec.Code != http.StatusOK {
 		t.Fatalf("admin approve: want 200, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -165,7 +166,7 @@ func TestRevisionEndpoints_Permissions(t *testing.T) {
 	}
 
 	// Discard.
-	do(t, h, "PUT", "/products/"+id, `{"name":"Bỏ"}`, "staff")
+	putWithReview(t, h, "/products/"+id, `{"name":"Bỏ"}`, "staff")
 	if rec := do(t, h, "DELETE", rev, "", "staff"); rec.Code != http.StatusNoContent {
 		t.Errorf("staff discard: want 204, got %d", rec.Code)
 	}
@@ -212,11 +213,39 @@ func TestUpdate_StoresOnlyCanonicalKeys(t *testing.T) {
 	h := revisionRouter(repo)
 	id := by[domain.ProductStatusPublished].ID()
 
-	rec := do(t, h, "PUT", "/products/"+id, `{"Slug":"lén","name":"Tên","extra":1}`, "staff")
+	rec := putWithReview(t, h, "/products/"+id, `{"Slug":"lén","name":"Tên","extra":1}`, "staff")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("want 202, got %d %s", rec.Code, rec.Body.String())
 	}
 	if got := string(repo.open[id].Payload); got != `{"name":"Tên"}` {
 		t.Errorf("stored payload = %s, want only the canonical name key", got)
+	}
+}
+
+func putWithReview(t *testing.T, h http.Handler, path, body, token string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("PUT", path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-ELC-Review", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// TestUpdate_WithoutReviewHeaderSavesDirectly: the current admin does not
+// send the header and has no review screen, so its saves stay as before.
+func TestUpdate_WithoutReviewHeaderSavesDirectly(t *testing.T) {
+	base, by := fixture(t)
+	repo := newRevisionRepo(base)
+	h := revisionRouter(repo)
+
+	for _, s := range []domain.ProductStatus{domain.ProductStatusPublished, domain.ProductStatusArchived} {
+		rec := do(t, h, "PUT", "/products/"+by[s].ID(), `{"name":"Tên mới"}`, "staff")
+		if rec.Code != http.StatusOK {
+			t.Errorf("staff PUT %s: want 200, got %d %s", s, rec.Code, rec.Body.String())
+		}
+	}
+	if repo.updated != 2 || len(repo.open) != 0 {
+		t.Errorf("want 2 direct saves and no revision, got updates=%d revisions=%d", repo.updated, len(repo.open))
 	}
 }
