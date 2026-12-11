@@ -196,6 +196,21 @@ func main() {
 		zaloLinks = authapplication.NewZaloLinkService(zaloBot, zaloLinkRepo, log)
 	}
 	authpresentation.RegisterZaloRoutes(router, authpresentation.NewZaloHandler(zaloLinks, os.Getenv("ZALO_BOT_USERNAME")), tokenIssuer)
+	// Who an alert goes to and why, read from the same lists the channels send to (elc-go#124).
+	alertDirectory := alert.NewDirectory(alertCfg, alertMailer != nil, func(ctx context.Context) (map[string]string, error) {
+		staff, err := zaloLinkRepo.LeadStaff(ctx)
+		if err != nil {
+			return nil, err
+		}
+		byChat := make(map[string]string, len(staff))
+		for _, st := range staff {
+			if st.ChatID != "" {
+				byChat[st.ChatID] = st.Name
+			}
+		}
+		return byChat, nil
+	})
+	alert.RegisterDirectoryRoutes(router, alert.NewDirectoryHandler(alertDirectory), tokenIssuer, authdomain.CanReceiveAlerts)
 
 	contactRepo := contactinfra.NewPostgresContactRepository(pool)
 	contactHandler := contactpresentation.NewContactHandler(contactRepo)

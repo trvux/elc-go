@@ -1,5 +1,7 @@
 # Cảnh báo "Go chết" (watchdog)
 
+Ai nhận cảnh báo nói chung: xem `docs/alerts.md`.
+
 Go không thể tự báo khi nó chết, nên việc này chạy trên máy chủ, ngoài Go. `alert-watchdog.sh` nghe sự kiện Docker của container `elc-go` (không cron, không timer định kỳ). Container `unhealthy` hoặc mất liền 60 giây thì gửi một tin Zalo (tới `ALERT_ZALO_CHAT_IDS`) và một email (tới mọi `admin` và `super_admin` trong `ADMIN_EMAILS`, qua SMTP của `.env`). Có lại `healthy` thì gửi một tin hồi phục. Deploy bình thường (`die`, `start`, `healthy` trong 60 giây) không báo gì. Nếu chính luồng sự kiện đứt thì gửi tin "mất theo dõi Go" rồi thoát lỗi để systemd chạy lại.
 
 Script đọc `/var/www/elc-go/.env`, không in token hay mật khẩu, và đưa chúng cho `curl` qua stdin chứ không qua tham số dòng lệnh. Trạng thái "đã báo" lưu ở `/var/lib/elc-alert-watchdog/state` để chạy lại dịch vụ không báo trùng.
