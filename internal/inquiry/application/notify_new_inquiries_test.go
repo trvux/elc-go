@@ -101,7 +101,7 @@ func TestInquiryNotifier_SendsEverythingToEveryChat(t *testing.T) {
 	if q.sent != 1 || len(chat.got["a"]) != 1 || len(chat.got["b"]) != 1 || len(mail.got) != 0 {
 		t.Fatalf("sent=%d chats=%v mail=%d", q.sent, chat.got, len(mail.got))
 	}
-	for _, want := range []string{"Anh Ba", "0900000000", "Máy lạnh Daikin 1HP", "Gọi sau 17h", "TP.HCM", "zalo", "Diện tích: 50 m²", "2 tệp", "20:30 11/12", "https://elc.test/admin/inquiries"} {
+	for _, want := range []string{"Anh Ba", "0900000000", "Máy lạnh Daikin 1HP", "Gọi sau 17h", "TP.HCM", "Nhắn tin Zalo", "Diện tích: 50 m²", "2 tệp", "20:30 11/12", "https://elc.test/admin/inquiries"} {
 		if !strings.Contains(chat.got["a"][0], want) {
 			t.Errorf("message missing %q:\n%s", want, chat.got["a"][0])
 		}
@@ -265,4 +265,25 @@ func TestInquiryNotifier_RecordSurvivesOddErrorsAndShutdown(t *testing.T) {
 // Due re-reads the database, where nothing was written: no chat is marked as having it.
 func (q *brokenQueue) Due(context.Context, time.Time, int) ([]*domain.Notification, error) {
 	return []*domain.Notification{notice()}, nil
+}
+
+// The form stores codes; staff must read words, and an urgent lead must say so up front.
+func TestInquiryNotifier_ShowsFormCodesAsWords(t *testing.T) {
+	for _, c := range []struct{ urgency, want string }{
+		{"gap-1-2-gio", "Khách mới cần gọi lại\nGẤP: trong 1-2 giờ\n"},
+		{"gap-1-2-ngay", "Khách mới cần gọi lại\nGẤP: trong 1-2 ngày\n"},
+		{"hom-nay-ngay-mai", "Khách mới cần gọi lại\nGẤP: trong hôm nay hoặc ngày mai\n"},
+		{"trong-tuan", "Thời gian: Trong tuần này\n"},
+		{"tham-khao", "Thời gian: Chỉ tham khảo\n"},
+		{"ma-moi", "Thời gian: ma-moi\n"},
+	} {
+		chat := &fakeChat{ids: []string{"a"}}
+		n, q := rig(created, chat, &fakeMail{})
+		q.waiting[0].QualifyData = json.RawMessage(`{"contactPreference":"goi-dien","urgency":"` + c.urgency + `"}`)
+		n.RunOnce(context.Background())
+		got := chat.got["a"][0]
+		if !strings.Contains(got, c.want) || !strings.Contains(got, "Muốn liên hệ qua: Gọi điện thoại\n") {
+			t.Errorf("urgency %s: want %q in:\n%s", c.urgency, c.want, got)
+		}
+	}
 }
