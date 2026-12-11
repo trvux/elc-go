@@ -1,17 +1,23 @@
 package infrastructure
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"fmt"
 	"mime"
+	"mime/quotedprintable"
 	"net"
 	"net/smtp"
+	"strings"
 	"time"
 
 	"go.uber.org/zap"
 
 	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/trvux/elc-go/internal/platform/mailhtml"
 )
 
 // net/smtp has no built-in deadline, so a hung/slow provider would otherwise block the request
@@ -62,20 +68,31 @@ func NewSMTPEmailSender(host, port, username, password, from, appBaseURL string)
 func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken string, code string) error {
 	link := fmt.Sprintf("%s/magic-link#%s", s.appBaseURL, rawToken)
 	subject := "Đăng nhập dienmayelc.com.vn"
-	body := fmt.Sprintf(
-		"Bấm vào đường dẫn sau để đăng nhập (hết hạn sau 10 phút):\n%s\n\n"+
-			"Hoặc nhập mã: %s\n\n"+
-			"Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",
-		link, code,
-	)
-	return s.send(ctx, orDefault(s.loginTimeout, smtpLoginTimeout), to, subject, body)
+	text, page := mailhtml.Render(mailhtml.Message{
+		Preheader:  "Đường dẫn đăng nhập, hết hạn sau 10 phút.",
+		Title:      "Đăng nhập dienmayelc.com.vn",
+		Paragraphs: []string{"Bấm nút bên dưới để đăng nhập. Đường dẫn hết hạn sau 10 phút."},
+		Button:     &mailhtml.Button{Label: "Đăng nhập", URL: link},
+		CodeHint:   "Hoặc nhập mã này vào trang đăng nhập",
+		Code:       code,
+		Footer:     "Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",
+	})
+	return s.send(ctx, orDefault(s.loginTimeout, smtpLoginTimeout), to, subject, text, page)
 }
 
-// SendText sends a plain-text mail with the caller's subject and body. platform/alert uses it,
+// SendText sends a mail whose plain text is the caller's body; its HTML is that text laid out as a
+// title and paragraphs. platform/alert uses it,
 // so alerts go out over the same SMTP account and timeouts as the login mails. A header line
 // must be ASCII (RFC 5322), so a Vietnamese subject goes out RFC 2047 encoded.
 func (s *SMTPEmailSender) SendText(ctx context.Context, to, subject, body string) error {
-	return s.send(ctx, orDefault(s.textTimeout, smtpTextTimeout), to, mime.QEncoding.Encode("utf-8", subject), body)
+	m := mailhtml.FromText(body)
+	return s.send(ctx, orDefault(s.textTimeout, smtpTextTimeout), to, subject, body, mailhtml.RenderHTML(m))
+}
+
+// SendRich sends a mail with both bodies; the reader's client shows the HTML and falls back to the
+// text. The caller builds both from one mailhtml.Message.
+func (s *SMTPEmailSender) SendRich(ctx context.Context, to, subject, text, page string) error {
+	return s.send(ctx, orDefault(s.textTimeout, smtpTextTimeout), to, subject, text, page)
 }
 
 func orDefault(d, def time.Duration) time.Duration {
@@ -98,8 +115,8 @@ func orDefault(d, def time.Duration) time.Duration {
 // this same goroutine fails immediately with an i/o timeout — no separate
 // goroutine ever exists to leak. See
 // docs/rfc/2026-09-02-backend-code-review-round2.md §3.5.
-func (s *SMTPEmailSender) send(ctx context.Context, limit time.Duration, to, subject, body string) error {
-	msg := buildMessage(s.from, to, subject, body)
+func (s *SMTPEmailSender) send(ctx context.Context, limit time.Duration, to, subject, text, page string) error {
+	msg := buildMultipart(s.from, to, subject, text, page)
 	addr := s.host + ":" + s.port
 
 	deadline := time.Now().Add(limit)
@@ -178,6 +195,32 @@ func (s *SMTPEmailSender) send(ctx context.Context, limit time.Duration, to, sub
 func buildMessage(from, to, subject, body string) string {
 	return fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: %s\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
 		from, to, mime.QEncoding.Encode("utf-8", subject), body)
+}
+
+// buildMultipart is a mail with a plain-text and an HTML body (multipart/alternative, the HTML
+// last so a client prefers it). Both go as quoted-printable: HTML lines are far longer than the
+// 998 characters a mail line may have, and the Vietnamese letters stay intact.
+func buildMultipart(from, to, subject, text, page string) string {
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	boundary := "elc-" + hex.EncodeToString(raw[:])
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\n", from, to, mime.QEncoding.Encode("utf-8", subject))
+	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
+	for _, part := range []struct{ kind, body string }{{"text/plain", text}, {"text/html", page}} {
+		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n%s\r\n", boundary, part.kind, quoted(part.body))
+	}
+	fmt.Fprintf(&b, "--%s--\r\n", boundary)
+	return b.String()
+}
+
+func quoted(s string) string {
+	var buf bytes.Buffer
+	w := quotedprintable.NewWriter(&buf)
+	_, _ = w.Write([]byte(s))
+	_ = w.Close()
+	return buf.String()
 }
 
 // LogEmailSender is the fallback used when SMTP isn't configured (local dev

@@ -154,13 +154,14 @@ func main() {
 
 	appBaseURL := os.Getenv("APP_BASE_URL")
 	var emailSender authdomain.EmailSender
-	var alertMailer alert.TextMailer // stays nil without SMTP: the email alert channel is then off
+	var leadMailer inquiryapplication.Mailer // nil without SMTP: leads then go by chat only
+	var alertMailer alert.TextMailer         // stays nil without SMTP: the email alert channel is then off
 	if smtpHost := os.Getenv("SMTP_HOST"); smtpHost != "" {
 		smtpSender := authinfra.NewSMTPEmailSender(
 			smtpHost, os.Getenv("SMTP_PORT"), os.Getenv("SMTP_USERNAME"), os.Getenv("SMTP_PASSWORD"),
 			os.Getenv("SMTP_FROM"), appBaseURL,
 		)
-		emailSender, alertMailer = smtpSender, smtpSender
+		emailSender, alertMailer, leadMailer = smtpSender, smtpSender, smtpSender
 	} else {
 		log.Warn("SMTP_HOST not set — magic-link emails will be logged instead of sent")
 		emailSender = authinfra.NewLogEmailSender(log, appBaseURL)
@@ -236,7 +237,7 @@ func main() {
 	notifyDone := make(chan struct{})
 	go func() {
 		defer close(notifyDone)
-		inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, alertMailer, alertCfg.EmailTo, appBaseURL, log).
+		inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, leadMailer, alertCfg.EmailTo, appBaseURL, log).
 			Escalate(leadStaff{zaloLinkRepo}, alerts).
 			Run(notifyCtx, 15*time.Second)
 	}()
