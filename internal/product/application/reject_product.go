@@ -26,11 +26,7 @@ func RejectProduct(ctx context.Context, repo domain.ProductRepository, id string
 		return nil, err
 	}
 
-	var by *string
-	if rejectedBy != "" {
-		by = &rejectedBy
-	}
-	return repo.RecordRejection(ctx, product, domain.NewRejection(product.ID(), nil, reason, by))
+	return repo.RecordRejection(ctx, product, domain.NewRejection(product.ID(), nil, reason, optionalID(rejectedBy)))
 }
 
 // ListProductRejections returns a product's rejection history, newest first.

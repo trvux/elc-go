@@ -23,7 +23,11 @@ stateDiagram-v2
 | Bước | Route | Quyền cần | Vai được làm | Nguồn |
 |---|---|---|---|---|
 | Tạo (luôn `draft`) | `POST /products` | `content:write` | user, admin, super_admin | routes.go:27-28; types.go:200 |
-| Sửa (`PUT`) | `PUT /products/{id}` | `content:write` | user, admin, super_admin | routes.go:29 |
+| Sửa (`PUT`) | `PUT /products/{id}` | `content:write` | user, admin, super_admin | routes.go:29; revision.go `EditProduct` |
+| Xem bản sửa đang mở | `GET /{id}/revision` | `content:write` | user, admin, super_admin | routes.go |
+| Huỷ bản sửa | `DELETE /{id}/revision` | `content:write` | user, admin, super_admin | routes.go |
+| Duyệt bản sửa `{revision_id, version}` | `POST /{id}/revision/approve` | `content:publish` | admin, super_admin | routes.go |
+| Trả về bản sửa `{revision_id, version, reason}` (bắt buộc lý do) | `POST /{id}/revision/reject` | `content:publish` | admin, super_admin | routes.go |
 | Gửi duyệt `draft → proposed` | `POST /{id}/submit` | `content:write` | user, admin, super_admin | routes.go:31; types.go:352 |
 | Duyệt `proposed → published` | `POST /{id}/approve` | `content:publish` | admin, super_admin | routes.go:36-37; types.go:364 |
 | Từ chối `proposed → draft` | `POST /{id}/reject` | `content:publish` | admin, super_admin | routes.go:38; types.go:379 |
@@ -34,6 +38,31 @@ stateDiagram-v2
 | Khôi phục | `POST /{id}/restore` | `content:write` | user, admin, super_admin | routes.go:30; postgres_repository.go:632 |
 
 Vai và quyền: `user` chỉ có `content:write`; `admin` có write, delete, publish; `super_admin` có mọi quyền; `member` không có quyền nội dung (permission.go:43-53, `HasPermission` trả true cho super_admin). Mỗi chuyển trạng thái sai nguồn trả lỗi validation (types.go:352-415).
+
+### a2. Bản sửa chờ duyệt (#95)
+
+**Chỉ bật khi `PUT` có header `X-ELC-Review: 1`** (giao diện mới). Không có header thì lưu thẳng, trả 200 như trước #95, kể cả sản phẩm đang hiện: giao diện cũ chưa có chỗ duyệt. Vì vậy trong lúc chuyển đổi, duyệt **chưa phải chốt chặn**; và bản sửa đang chờ, nếu duyệt sau một lần lưu thẳng, sẽ ghi đè các trường nó chứa. Bỏ header khi chuyển hẳn (elc-temp#171).
+
+Khi có header, người không có `content:publish` (vai `user`) sửa sản phẩm `published` hoặc `archived`: web giữ bản cũ, bản sửa nằm ở `product_revisions` chờ duyệt (`PUT` trả **202** kèm bản sửa). Sửa `draft`/`proposed`, hoặc người có `content:publish` sửa: lưu thẳng, trả **200** như cũ. `archived` cũng chờ duyệt vì `unarchive` đưa lên lại mà không duyệt.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: nhân viên PUT kèm header (202)
+    pending --> pending: sửa tiếp (ghi đè, người sửa sau)
+    pending --> applied: quản trị approve (áp payload như PUT thường)
+    pending --> rejected: quản trị reject {reason} (ghi product_rejections)
+    rejected --> pending: nhân viên sửa lại
+    pending --> discarded: DELETE /revision
+    rejected --> discarded: DELETE /revision
+```
+
+- Mỗi sản phẩm tối đa một bản đang mở (`pending` hoặc `rejected`), do unique index có điều kiện chặn (product/migrations/000026_product_revisions.up.sql). Hai người cùng sửa thì bản sau ghi đè.
+- `payload` là body `PUT` đã kiểm hợp lệ lúc lưu, chỉ giữ các khóa đúng tên (viết đúng chữ thường; khóa lạ bị bỏ), nên thứ quản trị xem, thứ đã kiểm và thứ được áp là một. Body tối đa 2 MiB. Duyệt thì kiểm lại theo luật hiện tại; sai thì 400, bản sửa vẫn `pending`.
+- Duyệt chạy trong một transaction: đánh dấu `applied` rồi ghi sản phẩm bằng đúng đường `Update`. Nhờ vậy đổi slug thì trigger `urls` chạy như sửa thường: slug cũ thành `redirect` (308). Khi bản sửa còn chờ thì `urls` không đổi.
+- Mỗi lần ghi đè, `version` tăng 1. Duyệt và trả về phải gửi `revision_id` (trường `id`) và `version` lấy từ `GET /revision`; cần cả hai vì bản sửa mới sau khi bản cũ bị huỷ hay đã áp lại bắt đầu từ `version` 1. Lệch (nhân viên vừa sửa tiếp hoặc thay bản khác), hay bản sửa vừa bị người khác quyết: 409. Duyệt mà sản phẩm đã đổi từ lúc đọc (ví dụ vừa bị ngừng bán hay quản trị vừa sửa thẳng): 409, không ghi gì.
+- Chưa sửa (có từ trước): nhân viên sửa thẳng sản phẩm `proposed` đúng lúc quản trị duyệt thì có thể ghi đè `status` về `proposed`.
+- Danh sách "Chờ duyệt": `GET /products?pending_revision=true` (chỉ nhân viên, khách bị bỏ cờ). Với nhân viên, mỗi sản phẩm trong `GET /products` và `GET /products/{id}` có `has_pending_revision`; khách không thấy trường này.
+- Ngoài phạm vi: FAQ (bảng `faqs`), file ảnh đã tải lên (file lên kho ngay, chỉ đường dẫn nằm trong payload).
 
 ## b. Sequence
 
