@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -355,5 +356,92 @@ func TestInquiryNotifier_AdminsWithoutZaloAlwaysGetMailOnce(t *testing.T) {
 	n.RunOnce(context.Background())
 	if q.sent != 1 || !slices.Equal(mailedTo(mail), []string{"admin@elc.test", "sep@elc.test"}) {
 		t.Fatalf("sent=%d mail=%v", q.sent, mailedTo(mail))
+	}
+}
+
+func leads(from, to int, at time.Time) []*domain.Notification {
+	var out []*domain.Notification
+	for i := from; i <= to; i++ {
+		l := notice()
+		l.InquiryID, l.Name, l.CreatedAt = fmt.Sprintf("i%d", i), fmt.Sprintf("Khách %d.", i), at
+		out = append(out, l)
+	}
+	return out
+}
+
+// Form spam must not eat the bot's monthly quota, which system alerts share (elc-go#106).
+func TestInquiryNotifier_OverTheHourlyCapGoesInOneDigest(t *testing.T) {
+	chat, mail := &fakeChat{ids: []string{"a"}}, &fakeMail{}
+	n, q := rig(created, chat, mail)
+	at := created
+	n.now = func() time.Time { return at }
+
+	q.waiting = leads(1, 8, at)
+	n.RunOnce(context.Background())
+	got := chat.got["a"]
+	if len(got) != 6 || q.sent != 8 {
+		t.Fatalf("want 5 messages and one digest, got %d messages, sent=%d", len(got), q.sent)
+	}
+	for _, want := range []string{"3 khách mới", "Khách 6.", "Khách 8.", "0900000000", "https://elc.test/admin/inquiries"} {
+		if !strings.Contains(got[5], want) {
+			t.Errorf("digest missing %q:\n%s", want, got[5])
+		}
+	}
+
+	// Still within the hour: the next ones wait for the next digest.
+	at = created.Add(time.Minute)
+	q.waiting = leads(9, 10, at)
+	n.RunOnce(context.Background())
+	if len(chat.got["a"]) != 6 || q.sent != 8 || !q.next.Equal(created.Add(time.Hour)) {
+		t.Fatalf("want them held: messages=%d sent=%d next=%v", len(chat.got["a"]), q.sent, q.next)
+	}
+	if q.waiting[0].Attempts != 0 {
+		t.Fatalf("waiting for the cap is not a failed attempt: %d", q.waiting[0].Attempts)
+	}
+
+	// An hour on, there is room again and they go one by one.
+	at = created.Add(time.Hour)
+	n.RunOnce(context.Background())
+	if len(chat.got["a"]) != 8 || q.sent != 10 {
+		t.Fatalf("messages=%d sent=%d", len(chat.got["a"]), q.sent)
+	}
+}
+
+func TestInquiryNotifier_LongDigestFitsOneMessageAndSaysHowManyAreLeft(t *testing.T) {
+	chat := &fakeChat{ids: []string{"a"}}
+	n, q := rig(created, chat, &fakeMail{})
+	q.waiting = leads(1, 205, created)
+	n.RunOnce(context.Background())
+	got := chat.got["a"]
+	if len(got) != 6 || q.sent != 205 {
+		t.Fatalf("messages=%d sent=%d", len(got), q.sent)
+	}
+	if utf8.RuneCountInString(got[5]) > 2000 || !strings.Contains(got[5], "200 khách mới") || !strings.Contains(got[5], "khách khác") || !strings.HasSuffix(got[5], "/admin/inquiries") {
+		t.Errorf("digest (%d characters):\n%s", utf8.RuneCountInString(got[5]), got[5])
+	}
+}
+
+func TestInquiryNotifier_UndeliveredDigestKeepsTheLeads(t *testing.T) {
+	chat := &fakeChat{ids: []string{"a"}}
+	mail := &fakeMail{broken: true}
+	n, q := rig(created, chat, mail)
+	at := created
+	n.now = func() time.Time { return at }
+	q.waiting = leads(1, 5, at)
+	n.RunOnce(context.Background())
+
+	chat.broken = map[string]bool{"a": true}
+	q.waiting = leads(6, 7, at)
+	n.RunOnce(context.Background())
+	if q.sent != 5 || len(q.waiting) != 2 || !q.next.Equal(at.Add(5*time.Minute)) {
+		t.Fatalf("want them kept: sent=%d waiting=%d next=%v", q.sent, len(q.waiting), q.next)
+	}
+
+	// Zalo still down: the digest goes by mail.
+	mail.broken = false
+	at = created.Add(5 * time.Minute)
+	n.RunOnce(context.Background())
+	if q.sent != 7 || len(mail.got) != 1 || !strings.Contains(mail.got[0], "Khách 7.") {
+		t.Fatalf("sent=%d mail=%v", q.sent, mail.got)
 	}
 }

@@ -60,7 +60,14 @@ const (
 	// unrecordedHold keeps a lead quiet when the result of sending it could not be written.
 	unrecordedHold = time.Hour
 
-	notifyBatch   = 20
+	// notifyBatch is large so one digest can take a whole burst.
+	notifyBatch = 500
+	// capPerWindow leads get their own message in any capWindow; the rest share at most one
+	// digest per capWindow. The bot's monthly quota is shared with the system alerts (elc-go#106).
+	capPerWindow = 5
+	capWindow    = time.Hour
+	maxName      = 60
+
 	notifySubject = "[ELC] Khách mới cần gọi lại"
 	// maxText is the longest message the Zalo Bot API takes; free text is cut well before.
 	maxText    = 2000
@@ -106,6 +113,10 @@ type InquiryNotifier struct {
 	now     func() time.Time
 	// held is the leads not to be touched before a time. Only the Run goroutine uses it.
 	held map[string]time.Time
+	// announced is when each lead of the last capWindow got its own message. It and digested are
+	// kept in memory: a restart allows one more burst, no lead is lost.
+	announced []time.Time
+	digested  time.Time
 }
 
 // NewInquiryNotifier: chat is nil when there is no bot, mail is nil without SMTP.
@@ -143,6 +154,7 @@ func (n *InquiryNotifier) RunOnce(ctx context.Context) {
 		n.log.Warn("inquiry notifier: could not read the queue", zap.Error(err))
 		return
 	}
+	var over []*domain.Notification
 	for _, item := range due {
 		// Shutting down: what is left stays in the queue for the next start.
 		if ctx.Err() != nil {
@@ -151,8 +163,107 @@ func (n *InquiryNotifier) RunOnce(ctx context.Context) {
 		if n.now().Before(n.held[item.InquiryID]) {
 			continue
 		}
+		// Retries are not counted again: only the chats that failed get another send.
+		if item.Attempts == 0 && len(item.Delivered) == 0 {
+			now := n.now()
+			n.announced = slices.DeleteFunc(n.announced, func(t time.Time) bool { return now.Sub(t) >= capWindow })
+			if len(n.announced) >= capPerWindow {
+				over = append(over, item)
+				continue
+			}
+			n.announced = append(n.announced, now)
+		}
 		n.one(ctx, item)
 	}
+	if len(over) > 0 && ctx.Err() == nil {
+		n.digest(ctx, over)
+	}
+}
+
+// digest tells staff about the leads over the cap in one message. Until one is due they stay in
+// the queue with no attempt counted, so they can still go one by one when there is room.
+func (n *InquiryNotifier) digest(ctx context.Context, items []*domain.Notification) {
+	defer func() {
+		if r := recover(); r != nil {
+			n.log.Error("inquiry digest panicked", zap.Any("panic", r))
+		}
+	}()
+	now := n.now()
+	if next := n.digested.Add(capWindow); now.Before(next) {
+		n.postpone(ctx, items, next, "over the hourly cap")
+		return
+	}
+	reason := n.sendDigest(ctx, n.digestText(items))
+	if reason == "" {
+		n.digested = now
+		n.log.Info("inquiry digest sent", zap.Int("leads", len(items)))
+		for _, item := range items {
+			n.record(item, n.write(ctx, func(w context.Context) error { return n.store.Sent(w, item, now) }))
+		}
+		return
+	}
+	n.log.Warn("inquiry digest not delivered", zap.Int("leads", len(items)), zap.String("reason", reason))
+	n.postpone(ctx, items, now.Add(retryWaits[1]), reason)
+}
+
+// postpone leaves the leads in the queue, giving up on those too old to retry.
+func (n *InquiryNotifier) postpone(ctx context.Context, items []*domain.Notification, next time.Time, reason string) {
+	now := n.now()
+	for _, item := range items {
+		n.record(item, n.write(ctx, func(w context.Context) error {
+			if now.Sub(item.CreatedAt) >= giveUpAfter {
+				n.log.Error("inquiry notification NOT delivered, giving up", zap.String("inquiry", item.InquiryID), zap.String("reason", reason))
+				return n.store.GiveUp(w, item, now, clean(reason))
+			}
+			return n.store.Retry(w, item, next, clean(reason))
+		}))
+	}
+}
+
+// sendDigest sends to every chat and to the admins with no chat. It is empty when someone got it,
+// otherwise it says why nobody did.
+func (n *InquiryNotifier) sendDigest(ctx context.Context, text string) (reason string) {
+	var once domain.Notification // collects who has this one message
+	failed, _, reason := n.sendChat(ctx, &once, text)
+	for id, err := range failed {
+		n.log.Warn("inquiry digest: a chat refused", zap.String("chat", chatKey(id)), zap.Error(err))
+	}
+	var mailTo []string
+	if n.staff != nil {
+		if staff, err := n.staff.Staff(ctx); err == nil {
+			mailTo = n.adminsOffChat(staff)
+		}
+	}
+	if len(once.Delivered) == 0 {
+		mailTo = append(mailTo, n.mailTo...) // mailOne skips a repeat
+	}
+	for _, to := range mailTo {
+		if err := n.mailOne(ctx, &once, to, text); err != nil {
+			reason += "; email: " + err.Error()
+		}
+	}
+	if len(once.Delivered) > 0 {
+		return ""
+	}
+	return reason
+}
+
+func (n *InquiryNotifier) digestText(items []*domain.Notification) string {
+	tail := "Xem: " + n.siteURL + "/admin/inquiries"
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d khách mới nữa cần gọi lại\n(Quá %d tin mỗi giờ nên gộp lại. Nếu lạ, có thể form đang bị spam.)\n", len(items), capPerWindow)
+	// room keeps space for the tail and the line saying how many are left out.
+	room := maxText - len([]rune(tail)) - 40
+	for i, item := range items {
+		line := fmt.Sprintf("- %s %s: %s\n", item.CreatedAt.In(vietnam).Format("15:04"),
+			strings.TrimSpace(cut(item.Name, maxName)), item.Phone)
+		if len([]rune(b.String()))+len([]rune(line)) > room {
+			fmt.Fprintf(&b, "… và %d khách khác\n", len(items)-i)
+			break
+		}
+		b.WriteString(line)
+	}
+	return b.String() + tail
 }
 
 // one handles a single lead, so a failure or a bug on it does not stop the others.
@@ -163,7 +274,12 @@ func (n *InquiryNotifier) one(ctx context.Context, item *domain.Notification) {
 			n.log.Error("inquiry notifier panicked", zap.String("inquiry", item.InquiryID), zap.Any("panic", r))
 		}
 	}()
-	if err := n.notify(ctx, item); err != nil {
+	n.record(item, n.notify(ctx, item))
+}
+
+// record holds a lead back when the result of handling it could not be written.
+func (n *InquiryNotifier) record(item *domain.Notification, err error) {
+	if err != nil {
 		n.held[item.InquiryID] = n.now().Add(unrecordedHold)
 		n.log.Warn("inquiry notifier: could not record the result", zap.String("inquiry", item.InquiryID), zap.Error(err))
 		return
