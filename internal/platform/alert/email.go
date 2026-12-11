@@ -21,9 +21,15 @@ type TextMailer interface {
 	SendText(ctx context.Context, to, subject, body string) error
 }
 
+// emailMaxRecipients sizes the budget of a channel whose list is read at send time, like
+// zaloMaxRecipients does for Zalo. More recipients than this still get mailed, but may be cut by
+// the channel deadline.
+const emailMaxRecipients = 10
+
 type emailChannel struct {
 	mailer  TextMailer
-	to      []string
+	to      Recipients
+	max     int // most recipients the budget allows for
 	subject string
 
 	perRecipient time.Duration // emailRecipientTimeout unless a test shortens it
@@ -32,19 +38,33 @@ type emailChannel struct {
 // Budget is the whole channel's time: every recipient may use its full limit, one after another,
 // plus a little slack.
 func (e *emailChannel) Budget() time.Duration {
-	return time.Duration(len(e.to))*e.perRecipient + emailBudgetSlack
+	return time.Duration(e.max)*e.perRecipient + emailBudgetSlack
 }
 
 // NewEmail mails every address in `to` separately, so one bad address does not hide the others.
 func NewEmail(m TextMailer, to []string, subject string) Channel {
-	return &emailChannel{mailer: m, to: to, subject: subject, perRecipient: emailRecipientTimeout}
+	return &emailChannel{mailer: m, to: FixedRecipients(to), max: len(to), subject: subject, perRecipient: emailRecipientTimeout}
+}
+
+// NewEmailFrom is NewEmail for a list read at send time (ADMIN_EMAILS plus the admins in the
+// database), so an admin promoted in the app is mailed without a restart.
+func NewEmailFrom(m TextMailer, to Recipients, subject string) Channel {
+	return &emailChannel{mailer: m, to: to, max: emailMaxRecipients, subject: subject, perRecipient: emailRecipientTimeout}
 }
 
 func (e *emailChannel) Name() string { return "email" }
 
 func (e *emailChannel) Send(ctx context.Context, text string) error {
+	ids, err := e.to(ctx)
+	if err != nil {
+		return fmt.Errorf("email recipients: %w", err)
+	}
+	if len(ids) == 0 {
+		// Saying nothing here would hide that the alert reached nobody on this channel.
+		return errors.New("email: không có người nhận")
+	}
 	var failed []error
-	for i, to := range e.to {
+	for i, to := range ids {
 		// A fresh limit for each: a slow mail makes only itself fail. No retry, as a mail cut off
 		// after DATA may already be delivered and a second try would send it twice.
 		err := e.sendOne(ctx, to, text)

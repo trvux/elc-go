@@ -21,13 +21,16 @@ type Config struct {
 	ZaloChatIDs []string
 	// ZaloLinked adds the chats admins linked themselves; nil when nothing reads them.
 	ZaloLinked Recipients
-	EmailTo    []string
+	// EmailTo is the ADMIN_EMAILS accounts that may receive alerts; EmailLinked adds the admins
+	// in the database (promoted in the app, not listed in ADMIN_EMAILS). nil when nothing reads them.
+	EmailTo     []string
+	EmailLinked Recipients
 }
 
 // ConfigFromEnv reads ZALO_BOT_TOKEN and ALERT_ZALO_CHAT_IDS (comma-separated). Mail goes to every
-// account the ADMIN_EMAILS allowlist gives the admin or super_admin role; adminRoles is that
-// allowlist as email -> role.
-func ConfigFromEnv(getenv func(string) string, adminRoles map[string]string) Config {
+// ADMIN_EMAILS account whose role passes mayReceive (domain.CanReceiveAlerts: the one place that
+// decides which roles are told); adminRoles is that allowlist as email -> role.
+func ConfigFromEnv(getenv func(string) string, adminRoles map[string]string, mayReceive func(role string) bool) Config {
 	cfg := Config{ZaloToken: strings.TrimSpace(getenv("ZALO_BOT_TOKEN"))}
 	for _, id := range strings.Split(getenv("ALERT_ZALO_CHAT_IDS"), ",") {
 		if id = strings.TrimSpace(id); id != "" {
@@ -35,7 +38,7 @@ func ConfigFromEnv(getenv func(string) string, adminRoles map[string]string) Con
 		}
 	}
 	for email, role := range adminRoles {
-		if role == "admin" || role == "super_admin" {
+		if mayReceive != nil && mayReceive(role) {
 			cfg.EmailTo = append(cfg.EmailTo, email)
 		}
 	}
@@ -60,10 +63,12 @@ func Build(cfg Config, mailer TextMailer, log *zap.Logger) *Notifier {
 	switch {
 	case mailer == nil:
 		log.Warn("alerts: SMTP_HOST not set, email channel is off")
-	case len(cfg.EmailTo) == 0:
-		log.Warn("alerts: no admin or super_admin in ADMIN_EMAILS, email channel is off")
+	case len(cfg.EmailTo) == 0 && cfg.EmailLinked == nil:
+		log.Warn("alerts: nobody in ADMIN_EMAILS may receive alerts and no linked recipients, email channel is off")
 	default:
-		channels = append(channels, NewEmail(mailer, cfg.EmailTo, emailSubject))
+		// With the database source on, the channel is on even when ADMIN_EMAILS has nobody:
+		// the admins may all be only in the database.
+		channels = append(channels, NewEmailFrom(mailer, Union(cfg.EmailTo, cfg.EmailLinked, log), emailSubject))
 	}
 	return NewNotifier(channels, NewTracker(time.Minute), log)
 }

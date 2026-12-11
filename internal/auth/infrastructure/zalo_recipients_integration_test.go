@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -413,5 +414,43 @@ func TestZaloAUserCanLinkWithACode(t *testing.T) {
 	res, err := repo.Link(ctx, "zz-u-hash", "zz-u-chat", "x", time.Now())
 	if err != nil || res.Outcome != domain.ZaloLinkedNow {
 		t.Fatalf("%+v, %v, want linked", res, err)
+	}
+}
+
+// #124: the alert mailboxes are the active admin/super_admin accounts, lowercased; user, member
+// and disabled accounts are left out.
+func TestAlertEmailsAreActiveAdminsOnly(t *testing.T) {
+	ctx := context.Background()
+	// Not zaloPool: this test only inserts and deletes its own rows (tagged zz-alert-...).
+	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	repo := NewPostgresZaloLinkRepository(pool)
+	tag := fmt.Sprintf("%d", time.Now().UnixNano())
+	seed := func(role, status string) string {
+		email := fmt.Sprintf("ZZ-Alert-%s-%s-%s@Example.invalid", role, status, tag)
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO users (username, email, password_hash, role, status) VALUES ($1, $2, 'h', $3::auth_role, $4::auth_user_status)`,
+			"zz_alert_"+role+"_"+status+"_"+tag, email, role, status); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM users WHERE email = $1`, email) })
+		return strings.ToLower(email)
+	}
+	admin, super := seed("admin", "active"), seed("super_admin", "active")
+	user, member, off := seed("user", "active"), seed("member", "active"), seed("admin", "disabled")
+
+	got, err := repo.AlertEmails(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := func(e string) bool { return slices.Contains(got, e) }
+	if !in(admin) || !in(super) {
+		t.Errorf("active admin and super_admin must be mailed, got %v", got)
+	}
+	if in(user) || in(member) || in(off) {
+		t.Errorf("user, member and disabled accounts must not be mailed, got %v", got)
 	}
 }

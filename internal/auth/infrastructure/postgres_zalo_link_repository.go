@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -155,6 +156,34 @@ func (r *PostgresZaloLinkRepository) Unlink(ctx context.Context, userID string) 
 // ZaloRecipients is the chat ids that get system alerts now (domain.CanReceiveAlerts).
 func (r *PostgresZaloLinkRepository) ZaloRecipients(ctx context.Context) ([]string, error) {
 	return r.linkedChats(ctx, domain.CanReceiveAlerts)
+}
+
+// AlertEmails is the mailbox of every active account whose role passes domain.CanReceiveAlerts,
+// lowercased, read at send time like the Zalo lists: an admin promoted in the app is mailed with
+// no .env edit, and a demoted or disabled one stops with no row to clean up (#124).
+func (r *PostgresZaloLinkRepository) AlertEmails(ctx context.Context) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT u.email, u.role::text, u.status::text FROM users u
+		WHERE u.email IS NOT NULL AND u.email <> ''
+		ORDER BY u.created_at, u.id`)
+	if err != nil {
+		return nil, fmt.Errorf("alert emails: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var email, role, status string
+		if err := rows.Scan(&email, &role, &status); err != nil {
+			return nil, fmt.Errorf("alert emails: %w", err)
+		}
+		if domain.UserStatus(status) == domain.UserStatusActive && domain.CanReceiveAlerts(role) {
+			out = append(out, strings.ToLower(strings.TrimSpace(email)))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("alert emails: %w", err)
+	}
+	return out, nil
 }
 
 // ZaloLeadRecipients is the chat ids that are told about a new lead now
