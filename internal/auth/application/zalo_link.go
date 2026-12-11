@@ -261,9 +261,9 @@ func (s *ZaloLinkService) handle(ctx context.Context, u domain.ZaloUpdate) error
 		case domain.ZaloLinkedNow:
 			good = true
 			s.announceLinked()
-			s.reply(ctx, u.ChatID, "Đã đăng ký nhận cảnh báo ELC cho tài khoản "+res.AccountName+". Muốn dừng, huỷ trong trang quản trị.")
+			s.reply(ctx, u.ChatID, "Đã đăng ký nhận thông báo ELC cho tài khoản "+res.AccountName+". Muốn dừng, huỷ trong trang quản trị.")
 			if res.ReplacedChatID != "" {
-				s.reply(ctx, res.ReplacedChatID, "Tài khoản "+res.AccountName+" vừa chuyển nhận cảnh báo ELC sang một Zalo khác. Zalo này sẽ không nhận nữa.")
+				s.reply(ctx, res.ReplacedChatID, "Tài khoản "+res.AccountName+" vừa chuyển nhận thông báo ELC sang một Zalo khác. Zalo này sẽ không nhận nữa.")
 			}
 		case domain.ZaloAlreadyLinked:
 			good = true

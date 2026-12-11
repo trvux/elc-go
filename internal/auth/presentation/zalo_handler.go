@@ -32,8 +32,8 @@ const checkTimeout = application.ZaloPollBudget + 12*time.Second
 
 var botUsernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._]{0,63}$`)
 
-// ZaloHandler serves an admin's own Zalo link. The user is always the one in the token: no route
-// names another user, so an admin cannot create, check or remove someone else's link.
+// ZaloHandler serves a staff member's own Zalo link. The user is always the one in the token: no
+// route names another user, so nobody can create, check or remove someone else's link.
 type ZaloHandler struct {
 	svc          ZaloLinks // nil when ZALO_BOT_TOKEN is not set
 	botURL       string
@@ -60,13 +60,13 @@ func NewZaloHandler(svc ZaloLinks, botUsername string) *ZaloHandler {
 	return h
 }
 
-// RegisterZaloRoutes mounts the admin routes. Who may use them is domain.CanReceiveAlerts, the
-// same rule that picks who is sent alerts.
+// RegisterZaloRoutes mounts the admin routes. Who may use them is domain.CanReceiveLeadNotices:
+// whoever may link is sent at least the new-lead messages.
 func RegisterZaloRoutes(r chi.Router, h *ZaloHandler, verifier httpserver.TokenVerifier) {
 	r.Route("/admin/zalo", func(r chi.Router) {
 		r.Use(noStore) // first, so refusals are not cached either
 		r.Use(httpserver.RequireAuth(verifier))
-		r.Use(httpserver.RequirePermission(domain.CanReceiveAlerts))
+		r.Use(httpserver.RequirePermission(domain.CanReceiveLeadNotices))
 		r.Use(h.requireConfigured)
 		r.Post("/link", h.CreateCode)
 		r.Post("/link/check", h.Check)
