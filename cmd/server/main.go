@@ -210,6 +210,9 @@ func main() {
 			}
 		}
 		return byChat, nil
+	}).WithSelf(func(ctx context.Context, userID string) (alert.Self, error) {
+		email, chat, err := zaloLinkRepo.Identity(ctx, userID)
+		return alert.Self{Email: email, ChatID: chat}, err
 	})
 	alert.RegisterDirectoryRoutes(router, alert.NewDirectoryHandler(alertDirectory), tokenIssuer, authdomain.CanReceiveAlerts)
 

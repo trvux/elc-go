@@ -454,3 +454,22 @@ func TestAlertEmailsAreActiveAdminsOnly(t *testing.T) {
 		t.Errorf("user, member and disabled accounts must not be mailed, got %v", got)
 	}
 }
+
+func TestZaloIdentityGivesTheMailboxAndTheLinkedChat(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	repo := NewPostgresZaloLinkRepository(pool)
+	uid := mustSeedUserID(ctx, t, pool)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, uid) })
+
+	email, chat, err := repo.Identity(ctx, uid)
+	if err != nil || email == "" || chat != "" {
+		t.Fatalf("unlinked: email=%q chat=%q err=%v", email, chat, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO zalo_recipients (user_id, chat_id, display_name) VALUES ($1, 'zz-chat-id-1', 'An')`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, chat, err = repo.Identity(ctx, uid); err != nil || chat != "zz-chat-id-1" {
+		t.Fatalf("linked: chat=%q err=%v", chat, err)
+	}
+}

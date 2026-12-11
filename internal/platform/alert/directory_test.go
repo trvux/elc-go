@@ -137,3 +137,34 @@ func TestDirectoryRouteIsForAlertRolesOnlyAndNeverCached(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectoryMarksTheCallersOwnRowsOnly(t *testing.T) {
+	d := NewDirectory(Config{
+		EmailTo:     []string{"Me@x.vn"},
+		EmailLinked: FixedRecipients([]string{"other@x.vn"}),
+		ZaloToken:   "t",
+		ZaloLinked:  FixedRecipients([]string{"my-chat-4444", "their-chat-5555"}),
+	}, true, names(map[string]string{"my-chat-4444": "Tôi", "their-chat-5555": "Họ"})).
+		WithSelf(func(context.Context, string) (Self, error) {
+			return Self{Email: "me@x.vn", ChatID: "my-chat-4444"}, nil
+		})
+	r := chi.NewRouter()
+	RegisterDirectoryRoutes(r, NewDirectoryHandler(d), roleVerifier{}, func(string) bool { return true })
+	req := httptest.NewRequest(http.MethodGet, "/admin/alerts/recipients", nil)
+	req.Header.Set("Authorization", "Bearer x")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	var v View
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !v.Email.Recipients[0].Me || v.Email.Recipients[1].Me {
+		t.Fatalf("email marks wrong: %+v", v.Email.Recipients)
+	}
+	if !v.Zalo.Recipients[0].Me || v.Zalo.Recipients[1].Me {
+		t.Fatalf("zalo marks wrong: %+v", v.Zalo.Recipients)
+	}
+	if strings.Contains(rec.Body.String(), "my-chat-4444") {
+		t.Fatal("chat id leaked")
+	}
+}
