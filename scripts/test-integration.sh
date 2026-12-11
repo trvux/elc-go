@@ -5,7 +5,7 @@
 #
 #   DATABASE_URL=postgres://postgres:it@127.0.0.1:55443/elc_test scripts/test-integration.sh
 #
-# Cần `migrate` và `psql` trong PATH.
+# Cần `migrate`, `psql` và `make` trong PATH.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -17,53 +17,41 @@ if ! [[ $DATABASE_URL =~ $safe_url ]]; then
   exit 1
 fi
 
-# Migration chia theo module và có khóa ngoại chéo module, nên không có thứ tự
-# chữ cái nào chạy được trên DB trống (production có sẵn bảng từ Supabase).
-# Chạy nhiều vòng: module lỗi được trả về version trước đó (mỗi file là một
-# transaction nên không để lại gì) rồi thử lại ở vòng sau.
-up() {
-  local mod=$1 url="${DATABASE_URL}?sslmode=disable&x-migrations-table=schema_migrations_${1//-/_}"
-  local out version
-  out=$(migrate -path "internal/$mod/migrations" -database "$url" "${@:2}" 2>&1) && return 0
-  last_error="[$mod] $out"
-  version=$(migrate -path "internal/$mod/migrations" -database "$url" version 2>&1 | awk '{print $1}')
-  # Không phải số (kể cả "error: ...") thì dừng hẳn: lỗi số học trong bash sẽ
-  # bỏ cả vòng lặp bên ngoài mà set -e không chặn.
-  if ! [[ $version =~ ^[0-9]+$ ]]; then
-    echo "$last_error" >&2
-    exit 1
-  fi
-  version=$((10#$version - 1))
-  [ "$version" -gt 0 ] || version=-1
-  migrate -path "internal/$mod/migrations" -database "$url" force -- "$version" >/dev/null 2>&1
-  return 1
+# Dựng schema bằng đúng lệnh mà người dùng chạy trên database trống (elc-go#19): thứ tự ở
+# scripts/migrate-order.txt. Không còn vòng thử-lại hay bản baseline/trigger chép tay: nếu
+# migration không tự dựng được schema thì bước này phải đỏ.
+make migrate-up-all DATABASE_URL="${DATABASE_URL}" >/dev/null || {
+  echo "migration không dựng được database trống: chạy lại 'make migrate-up-all DATABASE_URL=...' để xem lỗi" >&2
+  exit 1
 }
 
-psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f scripts/testdata/supabase-baseline.sql
+# Những thứ production có và code dựa vào: thiếu cái nào là migration chưa đủ.
+missing=$(psql "$DATABASE_URL" -tA -v ON_ERROR_STOP=1 -c "
+WITH want(kind, name) AS (
+  SELECT 'trigger', t || '.' || n FROM (VALUES
+    ('branches','update_branches_modtime'), ('categories','update_category_updated_at'),
+    ('group_categories','update_groups_updated_at'), ('news','update_news_updated_at'),
+    ('news','update_news_modtime'), ('pages','update_pages_modtime'), ('products','update_products_modtime'),
+    ('project_type','update_service_type_updated_at'), ('projects','update_projects_modtime'),
+    ('branches','trg_slug_redirect'), ('brands','trg_slug_redirect'), ('categories','trg_slug_redirect'),
+    ('group_categories','trg_slug_redirect'), ('hp_pages','trg_slug_redirect'), ('news','trg_slug_redirect'),
+    ('pages','trg_slug_redirect'), ('products','trg_slug_redirect'), ('project_type','trg_slug_redirect'),
+    ('projects','trg_slug_redirect'), ('services','trg_slug_redirect')
+  ) AS v(t, n)
+  UNION ALL SELECT 'table', 'urls'
+  UNION ALL SELECT 'function', 'update_updated_at_column'
+)
+SELECT w.kind || ' ' || w.name FROM want w WHERE NOT CASE w.kind
+  WHEN 'trigger' THEN EXISTS (SELECT 1 FROM pg_trigger g WHERE NOT g.tgisinternal
+      AND g.tgrelid = to_regclass('public.' || split_part(w.name, '.', 1)) AND g.tgname = split_part(w.name, '.', 2))
+  WHEN 'table' THEN to_regclass('public.' || w.name) IS NOT NULL
+  ELSE to_regprocedure('public.' || w.name || '()') IS NOT NULL END;")
+if [ -n "$missing" ]; then
+  printf 'database dựng từ migration thiếu:\n%s\n' "$missing" >&2
+  exit 1
+fi
+echo "database trống dựng xong từ migration, đủ trigger và hàm"
 
-pending=()
-for dir in internal/*/migrations; do pending+=("$(basename "$(dirname "$dir")")"); done
-last_error=""
-for pass in $(seq 1 20); do
-  failed=()
-  for mod in "${pending[@]}"; do
-    # redirect/000011 xoá slug_registry, mà hp-page/000001 và service/000009 còn
-    # đọc bảng này: giữ redirect ở 10 cho tới khi mọi module xong.
-    if [ "$mod" = redirect ]; then step=(goto 10); else step=(up); fi
-    up "$mod" "${step[@]}" || failed+=("$mod")
-  done
-  [ ${#failed[@]} -eq 0 ] && break
-  if [ "$pass" -eq 20 ]; then
-    echo "migration không xong: ${failed[*]}" >&2
-    echo "$last_error" >&2
-    exit 1
-  fi
-  pending=("${failed[@]}")
-done
-up redirect up || { echo "$last_error" >&2; exit 1; }
-echo "migration xong sau $pass vòng"
-
-psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f scripts/testdata/legacy-triggers.sql
 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f scripts/testdata/seed.sql
 
 # Database dùng một lần nên bật luôn các test xóa dữ liệu.
