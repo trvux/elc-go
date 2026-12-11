@@ -174,7 +174,7 @@ TEXT_PUBLIC_UP="Web ELC: đã vào được trang web từ bên ngoài trở l�
 TEXT_DISK_UP="Web ELC: ổ đĩa máy chủ đã xuống dưới mức báo động."
 
 for _n in web public disk; do
-  eval "since_$_n=0; alerted_$_n=0"
+  eval "since_$_n=-1; alerted_$_n=0"
   if [ -r "$STATE_FILE.$_n" ] && [ "$(cat "$STATE_FILE.$_n" 2>/dev/null)" = alerted ]; then eval "alerted_$_n=1"; fi
 done
 
@@ -188,14 +188,14 @@ probe_apply() {
   local n=$1 badnow=$2 since al
   eval "since=\$since_$n; al=\$alerted_$n"
   if [ "$badnow" = 1 ]; then
-    [ "$since" = 0 ] && since=$SECONDS
+    [ "$since" = -1 ] && since=$SECONDS
     if [ "$al" = 0 ] && [ $((SECONDS - since)) -ge "$PROBE_GRACE" ]; then
       al=1
       probe_save "$n" 1
       notify "$3"
     fi
   else
-    since=0
+    since=-1
     if [ "$al" = 1 ]; then
       al=0
       probe_save "$n" 0
@@ -219,8 +219,15 @@ last_probe=-$PROBE_EVERY
 run_probes() {
   [ $((SECONDS - last_probe)) -ge "$PROBE_EVERY" ] || return 0
   last_probe=$SECONDS
-  probe_apply web "$(http_bad "$WEB_URL")" "$TEXT_WEB_DOWN" "$TEXT_WEB_UP"
-  probe_apply public "$(http_bad "$WEB_PUBLIC_URL")" "$TEXT_PUBLIC_DOWN" "$TEXT_PUBLIC_UP"
+  # While the Go alert is open the pages that need Go fail too: that is the same outage, not a
+  # second one, so the web probes wait until Go is back (then they judge from a clean start).
+  if [ "$alerted" = 0 ]; then
+    probe_apply web "$(http_bad "$WEB_URL")" "$TEXT_WEB_DOWN" "$TEXT_WEB_UP"
+    probe_apply public "$(http_bad "$WEB_PUBLIC_URL")" "$TEXT_PUBLIC_DOWN" "$TEXT_PUBLIC_UP"
+  else
+    since_web=-1
+    since_public=-1
+  fi
   local pct dbad=0
   pct=$(disk_pct)
   case $pct in '' | *[!0-9]*) log "disk: cannot read usage"; return 0 ;; esac

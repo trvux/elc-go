@@ -287,5 +287,13 @@ probes_clean
 FAKE_DISK_PCT=93 FAKE_CODE_LOCAL=502 run 6
 check "two problems at once: one message each, not a flood" "$(is "$(zalo) $(mail)" "2 2")"
 
+# Go down AND the pages failing: one outage, one message pair (not three)
+probes_clean
+events "health_status: unhealthy"
+FAKE_CODE_LOCAL=502 FAKE_CODE_PUBLIC=502 run 7
+check "Go down with the web failing too sends only the Go alert" "$(is "$(zalo) $(mail)" "1 1")"
+grep -q 'máy chủ dữ liệu' "$work/curl.log" && ! grep -q 'trang web' "$work/curl.log"
+check "and it is the Go message" "$(is "$?" 0)"
+
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
