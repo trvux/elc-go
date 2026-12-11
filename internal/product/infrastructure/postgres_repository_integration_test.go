@@ -32,11 +32,9 @@ func TestPostgresProductRepository_CRUD(t *testing.T) {
 	repo := NewPostgresProductRepository(pool)
 
 	p, err := domain.NewProduct(
-		categoryID, brandID, "Integration Test Product 1.5HP", "integration-test-product-xyz",
-		nil, []domain.ImageAsset{{URL: "https://example.com/a.webp"}}, []string{"moi"},
-		false, true, 0,
-		"new",
-		nil, nil,
+		categoryID, brandID, "Integration Test Product 1.5HP", "", "integration-test-product-xyz",
+		nil, []domain.ImageAsset{{URL: "https://example.com/a.webp"}},
+		false, 0,
 		nil, nil, nil, nil,
 	)
 	if err != nil {

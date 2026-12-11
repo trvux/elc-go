@@ -4,6 +4,7 @@ package infrastructure
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -25,14 +26,24 @@ func txTest(t *testing.T) (pgx.Tx, context.Context) {
 	}
 	t.Cleanup(func() { _ = tx.Rollback(ctx) })
 	for _, s := range []string{
-		`ALTER TABLE brands DISABLE TRIGGER trg_brand_slug_registry`,
-		`ALTER TABLE group_categories DISABLE TRIGGER trg_group_slug_registry`,
+		disableIfPresent("brands", "trg_brand_slug_registry"),
+		disableIfPresent("group_categories", "trg_group_slug_registry"),
 	} {
 		if _, err := tx.Exec(ctx, s); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return tx, ctx
+}
+
+// disableIfPresent: the slug_registry triggers only exist on databases that came
+// from Supabase, and go away with slug_registry itself (elc-go#45).
+func disableIfPresent(table, trigger string) string {
+	return fmt.Sprintf(`DO $$ BEGIN
+		IF EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = '%[2]s') THEN
+			ALTER TABLE %[1]s DISABLE TRIGGER %[2]s;
+		END IF;
+	END $$`, table, trigger)
 }
 
 func mustExec(t *testing.T, tx pgx.Tx, ctx context.Context, sql string) {
@@ -103,7 +114,7 @@ func TestUniquePathBlocksRestoreAndRename(t *testing.T) {
 
 func TestDifferentPrefixesStayAllowed(t *testing.T) {
 	tx, ctx := txTest(t)
-	mustExec(t, tx, ctx, `INSERT INTO branches (name, slug) VALUES ('ZZ CN', 'zz-van-phong')`)
+	mustExec(t, tx, ctx, `INSERT INTO branches (name, slug, address, phone, email, maps_url, maps_embed, description) VALUES ('ZZ CN', 'zz-van-phong', 'ZZ', '0900000000', 'zz@example.com', '', '', '{}')`)
 	mustExec(t, tx, ctx, `INSERT INTO project_type (name, slug) VALUES ('ZZ Loại', 'zz-van-phong')`)
 }
 
