@@ -32,11 +32,9 @@ func TestPostgresProductRepository_VariantTree(t *testing.T) {
 	repo := NewPostgresProductRepository(pool)
 
 	p, err := domain.NewProduct(
-		categoryID, brandID, "Integration Test Split AC", "integration-test-split-ac",
-		nil, nil, nil,
-		false, true, 0,
-		"",
+		categoryID, brandID, "Integration Test Split AC", "", "integration-test-split-ac",
 		nil, nil,
+		false, 0,
 		nil, nil, nil, nil,
 	)
 	if err != nil {
@@ -84,18 +82,16 @@ func TestPostgresProductRepository_VariantTree(t *testing.T) {
 	}()
 
 	// Denormalized cache: default variant is the red bundle (index 2, sale
-	// price 8.5M); price_min/price_max span both sellable bundles AND both
-	// standalone-false components (is_standalone doesn't affect the
-	// min/max aggregate, only is_active — components have no sale price so
-	// their original_price of 5M/4M pulls price_min down to 4M).
+	// price 8.5M); price_min/price_max span the sellable bundles only — the
+	// component-only variants (5M/4M) are not standalone and stay out.
 	if created.DefaultVariantID() == nil {
 		t.Fatal("expected default_variant_id to be set")
 	}
 	if created.DisplayPrice() == nil || *created.DisplayPrice() != sale {
 		t.Errorf("expected display_price %d, got %v", sale, created.DisplayPrice())
 	}
-	if created.PriceMin() == nil || *created.PriceMin() != 4000000 {
-		t.Errorf("expected price_min 4000000, got %v", created.PriceMin())
+	if created.PriceMin() == nil || *created.PriceMin() != sale {
+		t.Errorf("expected price_min %d, got %v", sale, created.PriceMin())
 	}
 	if created.PriceMax() == nil || *created.PriceMax() != 9700000 {
 		t.Errorf("expected price_max 9700000, got %v", created.PriceMax())

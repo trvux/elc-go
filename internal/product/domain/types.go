@@ -579,6 +579,9 @@ type ProductFilter struct {
 	Limit          int
 	Offset         int
 	IncludeDeleted bool
+	// PendingRevision keeps only products with an edit waiting for review
+	// (#95, the admin "Chờ duyệt" list).
+	PendingRevision bool
 
 	// Search matches against product name + variant MPNs (search_vector),
 	// with a trigram similarity fallback for typos/partial matches.

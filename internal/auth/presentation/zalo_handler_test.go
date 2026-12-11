@@ -99,14 +99,12 @@ var allRoutes = [][2]string{
 	{"POST", "/admin/zalo/link"}, {"POST", "/admin/zalo/link/check"}, {"GET", "/admin/zalo/me"}, {"DELETE", "/admin/zalo/me"},
 }
 
-func TestAUserRoleCannotCreateACodeOrTouchAnyZaloRoute(t *testing.T) {
+func TestAMemberCannotCreateACodeOrTouchAnyZaloRoute(t *testing.T) {
 	f := &fakeLinks{}
 	h := newRouter(NewZaloHandler(f, "elcbot"))
-	for _, role := range []string{"user", "member"} {
-		for _, rt := range allRoutes {
-			if rec := do(t, h, rt[0], rt[1], role, ""); rec.Code != http.StatusForbidden {
-				t.Errorf("%s %s %s: %d, want 403", role, rt[0], rt[1], rec.Code)
-			}
+	for _, rt := range allRoutes {
+		if rec := do(t, h, rt[0], rt[1], "member", ""); rec.Code != http.StatusForbidden {
+			t.Errorf("member %s %s: %d, want 403", rt[0], rt[1], rec.Code)
 		}
 	}
 	for _, rt := range allRoutes {
@@ -119,8 +117,8 @@ func TestAUserRoleCannotCreateACodeOrTouchAnyZaloRoute(t *testing.T) {
 	}
 }
 
-func TestAdminAndSuperAdminCreateACodeForThemselvesOnly(t *testing.T) {
-	for _, role := range []string{"admin", "super_admin"} {
+func TestStaffCreateACodeForThemselvesOnly(t *testing.T) {
+	for _, role := range []string{"user", "admin", "super_admin"} {
 		f := &fakeLinks{}
 		rec := do(t, newRouter(NewZaloHandler(f, "elcbot")), "POST", "/admin/zalo/link", role, `{"user_id":"someone-else"}`)
 		if rec.Code != http.StatusOK {
@@ -260,8 +258,8 @@ func TestWithoutAZaloTokenEveryRouteAnswers503AndNothingRuns(t *testing.T) {
 		}
 	}
 	// the role check still comes first
-	if rec := do(t, h, "GET", "/admin/zalo/me", "user", ""); rec.Code != http.StatusForbidden {
-		t.Errorf("user role without config: %d, want 403", rec.Code)
+	if rec := do(t, h, "GET", "/admin/zalo/me", "member", ""); rec.Code != http.StatusForbidden {
+		t.Errorf("member without config: %d, want 403", rec.Code)
 	}
 }
 
@@ -336,7 +334,7 @@ func TestRefusalsAreNotCachedEither(t *testing.T) {
 	for _, tc := range []struct {
 		tok  string
 		want int
-	}{{"", 401}, {"user", 403}, {"admin", 503}} {
+	}{{"", 401}, {"member", 403}, {"admin", 503}} {
 		rec := do(t, h, "GET", "/admin/zalo/me", tc.tok, "")
 		if rec.Code != tc.want || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("token %q: %d, Cache-Control %q", tc.tok, rec.Code, rec.Header().Get("Cache-Control"))

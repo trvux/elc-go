@@ -58,9 +58,9 @@ func (r *PostgresZaloLinkRepository) Link(ctx context.Context, codeHash, chatID,
 	if err != nil {
 		return domain.ZaloLinkResult{}, fmt.Errorf("zalo link repository link: %w", err)
 	}
-	// Asked for a code as an admin, then demoted or disabled: the code is not honoured, so the
-	// person is not told "registered" for alerts they will never get.
-	if domain.UserStatus(status) != domain.UserStatusActive || !domain.CanReceiveAlerts(role) {
+	// Asked for a code as staff, then made a member or disabled: the code is not honoured, so the
+	// person is not told "registered" for messages they will never get.
+	if domain.UserStatus(status) != domain.UserStatusActive || !domain.CanReceiveLeadNotices(role) {
 		return domain.ZaloLinkResult{}, nil
 	}
 	named := func(o domain.ZaloLinkOutcome) domain.ZaloLinkResult {
@@ -145,11 +145,21 @@ func (r *PostgresZaloLinkRepository) Unlink(ctx context.Context, userID string) 
 	return tx.Commit(ctx)
 }
 
-// ZaloRecipients is the chat ids that get alerts now: linked accounts that are still active and
-// still hold a role that may receive them. The role and status are read at send time, so a
-// demoted or disabled admin stops receiving with no row to clean up. Which roles count is
-// decided by domain.CanReceiveAlerts, not by this query.
+// ZaloRecipients is the chat ids that get system alerts now (domain.CanReceiveAlerts).
 func (r *PostgresZaloLinkRepository) ZaloRecipients(ctx context.Context) ([]string, error) {
+	return r.linkedChats(ctx, domain.CanReceiveAlerts)
+}
+
+// ZaloLeadRecipients is the chat ids that are told about a new lead now
+// (domain.CanReceiveLeadNotices).
+func (r *PostgresZaloLinkRepository) ZaloLeadRecipients(ctx context.Context) ([]string, error) {
+	return r.linkedChats(ctx, domain.CanReceiveLeadNotices)
+}
+
+// linkedChats is the linked accounts that are still active and whose role passes may. Role and
+// status are read at send time, so a demoted or disabled account stops receiving with no row to
+// clean up. Which roles count is decided in domain, not by this query.
+func (r *PostgresZaloLinkRepository) linkedChats(ctx context.Context, may func(role string) bool) ([]string, error) {
 	rows, err := r.pool.Query(ctx, `
 		SELECT z.chat_id, u.role::text, u.status::text
 		FROM zalo_recipients z JOIN users u ON u.id = z.user_id
@@ -164,7 +174,7 @@ func (r *PostgresZaloLinkRepository) ZaloRecipients(ctx context.Context) ([]stri
 		if err := rows.Scan(&chat, &role, &status); err != nil {
 			return nil, fmt.Errorf("zalo recipients: %w", err)
 		}
-		if domain.UserStatus(status) == domain.UserStatusActive && domain.CanReceiveAlerts(role) {
+		if domain.UserStatus(status) == domain.UserStatusActive && may(role) {
 			ids = append(ids, chat)
 		}
 	}
@@ -172,4 +182,33 @@ func (r *PostgresZaloLinkRepository) ZaloRecipients(ctx context.Context) ([]stri
 		return nil, fmt.Errorf("zalo recipients: %w", err)
 	}
 	return ids, nil
+}
+
+// LeadStaff is every active account that is told about leads, linked to Zalo or not.
+func (r *PostgresZaloLinkRepository) LeadStaff(ctx context.Context) ([]domain.LeadStaff, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT COALESCE(NULLIF(u.name, ''), u.email), u.email, u.role::text, COALESCE(z.chat_id, '')
+		FROM users u LEFT JOIN zalo_recipients z ON z.user_id = u.id
+		WHERE u.status = $1
+		ORDER BY u.created_at, u.id`, string(domain.UserStatusActive))
+	if err != nil {
+		return nil, fmt.Errorf("lead staff: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.LeadStaff
+	for rows.Next() {
+		var s domain.LeadStaff
+		var role string
+		if err := rows.Scan(&s.Name, &s.Email, &role, &s.ChatID); err != nil {
+			return nil, fmt.Errorf("lead staff: %w", err)
+		}
+		if domain.CanReceiveLeadNotices(role) {
+			s.Admin = domain.CanReceiveAlerts(role)
+			out = append(out, s)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("lead staff: %w", err)
+	}
+	return out, nil
 }

@@ -28,7 +28,7 @@ func TestPostgresBrandRepository_CRUD(t *testing.T) {
 
 	b, err := domain.NewBrand(
 		"Integration Test Brand", "integration-test-brand-xyz", "https://example.com/logo.png",
-		nil, nil, false, 999, content,
+		nil, nil, false, 999, content, nil,
 	)
 	if err != nil {
 		t.Fatalf("NewBrand failed: %v", err)
@@ -104,7 +104,7 @@ func TestPostgresBrandRepository_CRUD(t *testing.T) {
 	// soft-deleted must succeed as a fresh insert, not a conflict/resurrect.
 	reuseSlugInput, err := domain.NewBrand(
 		"Another Brand Reusing Slug", "integration-test-brand-xyz", "",
-		nil, nil, false, 1, nil,
+		nil, nil, false, 1, nil, nil,
 	)
 	if err != nil {
 		t.Fatalf("NewBrand (slug reuse) failed: %v", err)
@@ -137,7 +137,7 @@ func TestPostgresBrandRepository_SoftDeleteLeavesProductBrandIDIntact(t *testing
 
 	repo := NewPostgresBrandRepository(pool)
 
-	b, err := domain.NewBrand("FK Cleanup Test Brand", "fk-cleanup-test-brand-xyz", "", nil, nil, false, 0, nil)
+	b, err := domain.NewBrand("FK Cleanup Test Brand", "fk-cleanup-test-brand-xyz", "", nil, nil, false, 0, nil, nil)
 	if err != nil {
 		t.Fatalf("NewBrand failed: %v", err)
 	}
@@ -156,8 +156,8 @@ func TestPostgresBrandRepository_SoftDeleteLeavesProductBrandIDIntact(t *testing
 
 	var productID string
 	err = pool.QueryRow(ctx, `
-		INSERT INTO products (category_id, name, sku, slug, brand_id)
-		VALUES ($1, 'FK Cleanup Test Product', 'fk-cleanup-test-sku-xyz', 'fk-cleanup-test-product-xyz', $2)
+		INSERT INTO products (category_id, name, slug, brand_id)
+		VALUES ($1, 'FK Cleanup Test Product', 'fk-cleanup-test-product-xyz', $2)
 		RETURNING id`,
 		categoryID, created.ID(),
 	).Scan(&productID)

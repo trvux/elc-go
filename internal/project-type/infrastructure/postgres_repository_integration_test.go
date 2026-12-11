@@ -112,11 +112,6 @@ func TestPostgresProjectTypeRepository_SoftDeleteNullsReferencingProjects(t *tes
 
 	repo := NewPostgresProjectTypeRepository(pool)
 
-	var categoryID string
-	if err := pool.QueryRow(ctx, "SELECT id FROM categories WHERE deleted_at IS NULL LIMIT 1").Scan(&categoryID); err != nil {
-		t.Skipf("no category row available: %v", err)
-	}
-
 	pt, err := domain.NewProjectType("FK Cleanup Test Project Type", "fk-cleanup-test-project-type-xyz", nil, nil, nil, false, 0, nil)
 	if err != nil {
 		t.Fatalf("NewProjectType failed: %v", err)
@@ -131,10 +126,10 @@ func TestPostgresProjectTypeRepository_SoftDeleteNullsReferencingProjects(t *tes
 
 	var projectID string
 	err = pool.QueryRow(ctx, `
-		INSERT INTO projects (category_id, title, slug, project_type_id)
-		VALUES ($1, 'FK Cleanup Test Project', 'fk-cleanup-test-project-xyz', $2)
+		INSERT INTO projects (title, slug, project_type_id)
+		VALUES ('FK Cleanup Test Project', 'fk-cleanup-test-project-xyz', $1)
 		RETURNING id`,
-		categoryID, created.ID(),
+		created.ID(),
 	).Scan(&projectID)
 	if err != nil {
 		t.Fatalf("failed to insert test project: %v", err)

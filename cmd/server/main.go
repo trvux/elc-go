@@ -39,6 +39,7 @@ import (
 	grouppresentation "github.com/trvux/elc-go/internal/group/presentation"
 	hppageinfra "github.com/trvux/elc-go/internal/hp-page/infrastructure"
 	hppagepresentation "github.com/trvux/elc-go/internal/hp-page/presentation"
+	inquiryapplication "github.com/trvux/elc-go/internal/inquiry/application"
 	inquiryinfra "github.com/trvux/elc-go/internal/inquiry/infrastructure"
 	inquirypresentation "github.com/trvux/elc-go/internal/inquiry/presentation"
 	newsinfra "github.com/trvux/elc-go/internal/news/infrastructure"
@@ -184,7 +185,7 @@ func main() {
 	)
 	authpresentation.RegisterRoutes(router, authHandler, tokenIssuer)
 
-	// Admins link their own Zalo to the alert bot. Without ZALO_BOT_TOKEN the routes answer 503
+	// Staff link their own Zalo to the alert bot. Without ZALO_BOT_TOKEN the routes answer 503
 	// and alerts still go out by email. The client has no Timeout on purpose: getUpdates waits
 	// several seconds, and each call is bounded by its context instead.
 	var zaloLinks authpresentation.ZaloLinks // stays a nil interface when Zalo is off
@@ -221,6 +222,24 @@ func main() {
 	}
 
 	inquiryRepo := inquiryinfra.NewPostgresInquiryRepository(pool)
+	// New form leads are announced to every active staff member who linked Zalo (wider than the
+	// alerts, elc-go#108): Zalo first, admin email as the fallback (elc-go#55).
+	var leadChat inquiryapplication.StaffChat // stays a nil interface without a bot
+	if alertCfg.ZaloToken != "" {
+		leadChat = zaloStaffChat{
+			to:  alert.Union(alertCfg.ZaloChatIDs, zaloLinkRepo.ZaloLeadRecipients, log),
+			bot: zalobot.New(alert.ZaloAPIBase, alertCfg.ZaloToken, &http.Client{}),
+		}
+	}
+	notifyCtx, stopNotify := context.WithCancel(context.Background())
+	defer stopNotify()
+	notifyDone := make(chan struct{})
+	go func() {
+		defer close(notifyDone)
+		inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, alertMailer, alertCfg.EmailTo, appBaseURL, log).
+			Escalate(leadStaff{zaloLinkRepo}, alerts).
+			Run(notifyCtx, 15*time.Second)
+	}()
 	// Customer files (drawings, site photos) live in a PRIVATE bucket, separate from the
 	// public image bucket above: no public URL, staff read them through signed links.
 	var fileStore uploaddomain.FileStore
@@ -394,4 +413,39 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error("graceful shutdown failed", zap.Error(err))
 	}
+	// Let a lead being announced finish and be written down, so it is not sent again after restart.
+	stopNotify()
+	select {
+	case <-notifyDone:
+	case <-shutdownCtx.Done():
+	}
+}
+
+// leadStaff hands the auth accounts to the lead notifier.
+type leadStaff struct {
+	repo *authinfra.PostgresZaloLinkRepository
+}
+
+func (l leadStaff) Staff(ctx context.Context) ([]inquiryapplication.Staff, error) {
+	accounts, err := l.repo.LeadStaff(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]inquiryapplication.Staff, len(accounts))
+	for i, a := range accounts {
+		out[i] = inquiryapplication.Staff(a)
+	}
+	return out, nil
+}
+
+// zaloStaffChat sends lead notifications through the alert bot.
+type zaloStaffChat struct {
+	to  alert.Recipients
+	bot *zalobot.Client
+}
+
+func (z zaloStaffChat) Recipients(ctx context.Context) ([]string, error) { return z.to(ctx) }
+
+func (z zaloStaffChat) Send(ctx context.Context, chatID, text string) error {
+	return z.bot.SendMessage(ctx, chatID, text)
 }

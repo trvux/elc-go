@@ -93,7 +93,7 @@ func TestUniquePathBlocksRestoreAndRename(t *testing.T) {
 
 func TestDifferentPrefixesStayAllowed(t *testing.T) {
 	tx, ctx := txTest(t)
-	mustExec(t, tx, ctx, `INSERT INTO branches (name, slug) VALUES ('ZZ CN', 'zz-van-phong')`)
+	mustExec(t, tx, ctx, `INSERT INTO branches (name, slug, address, phone, email, maps_url, maps_embed, description) VALUES ('ZZ CN', 'zz-van-phong', 'ZZ', '0900000000', 'zz@example.com', '', '', '{}')`)
 	mustExec(t, tx, ctx, `INSERT INTO project_type (name, slug) VALUES ('ZZ Loại', 'zz-van-phong')`)
 }
 
