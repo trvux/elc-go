@@ -33,6 +33,7 @@ func TestPostgresBranchRepository_CRUD(t *testing.T) {
 	b, err := domain.NewBranch(
 		"ELC Integration Q12", "elc-integration-q12-xyz", "123 Le Loi, Q12", "0901122334",
 		"q12@elc.vn", "https://maps.google.com/q12", "<iframe src=\"https://www.google.com/maps/embed?pb=abc123\" width=\"600\" height=\"450\" style=\"border:0;\" allowfullscreen=\"\" loading=\"lazy\" referrerpolicy=\"no-referrer-when-downgrade\"></iframe>",
+		"", nil, nil, nil,
 		desc, images, true, 999, nil, nil,
 	)
 	if err != nil {
@@ -78,8 +79,9 @@ func TestPostgresBranchRepository_CRUD(t *testing.T) {
 	}
 
 	// Update branch
-	if err := fetched.UpdateName("ELC Integration Q12 Updated"); err != nil {
-		t.Fatalf("UpdateName failed: %v", err)
+	newName := "ELC Integration Q12 Updated"
+	if err := fetched.Update(domain.UpdateBranchInput{Name: &newName}); err != nil {
+		t.Fatalf("Update (domain) failed: %v", err)
 	}
 	updated, err := repo.Update(ctx, fetched)
 	if err != nil {

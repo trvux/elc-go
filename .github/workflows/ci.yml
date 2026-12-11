@@ -28,3 +28,35 @@ jobs:
       # and need a real DATABASE_URL — plain `go test ./...` (no -tags) skips
       # them and only runs unit tests against fakes, which is what we want here.
       - run: go test ./...
+
+  # Test tag `integration` trên một Postgres trống, dùng một lần. Không có job
+  # này thì test cũ dần mà không ai thấy (#43, #100).
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: it
+          POSTGRES_DB: elc_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Cùng phiên bản với image migrate/migrate trong scripts/migrate-all.sh.
+      - run: go install -tags postgres github.com/golang-migrate/migrate/v4/cmd/migrate@v4.18.1
+
+      - run: scripts/test-integration.sh
+        env:
+          DATABASE_URL: postgres://postgres:it@127.0.0.1:5432/elc_test
