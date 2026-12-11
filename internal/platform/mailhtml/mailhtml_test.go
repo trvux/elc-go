@@ -23,8 +23,8 @@ func TestRender_EscapesWhatACustomerTyped(t *testing.T) {
 func TestRender_OnlyHTTPLinksBecomeAButton(t *testing.T) {
 	for _, u := range []string{"javascript:alert(1)", "data:text/html,x", "//evil.example", "/admin", ""} {
 		_, page := Render(Message{Buttons: []Button{{Label: "Mở", URL: u}}})
-		if strings.Contains(page, "<a ") {
-			t.Errorf("url %q became a link", u)
+		if strings.Contains(page, `class="b1a"`) {
+			t.Errorf("url %q became a button", u)
 		}
 	}
 	_, page := Render(Message{Buttons: []Button{{Label: "Mở", URL: "https://dienmayelc.com.vn/x?a=1&b=2"}}})
@@ -50,7 +50,7 @@ func TestRender_FieldHrefOnlyTelMailtoHTTP(t *testing.T) {
 func TestRender_TextAndHTMLCarryTheSameContent(t *testing.T) {
 	text, page := Render(Message{
 		Title: "Đăng nhập", Paragraphs: []string{"Bấm nút."}, Code: "123456", CodeHint: "Hoặc nhập mã",
-		Buttons: []Button{{Label: "Đăng nhập", URL: "https://x.example/a"}}, Footer: "Bỏ qua nếu không phải bạn.",
+		Buttons: []Button{{Label: "Đăng nhập", URL: "https://x.example/a"}}, Note: "Bỏ qua nếu không phải bạn.",
 		Tiles: [][]Field{{{Label: "Tên", Value: "An"}}},
 	})
 	for _, want := range []string{"Đăng nhập", "Bấm nút.", "123456", "https://x.example/a", "Bỏ qua nếu không phải bạn.", "An"} {
@@ -84,5 +84,20 @@ func TestRender_FollowsTheDeviceTheme(t *testing.T) {
 	_, page := Render(Message{Title: "x"})
 	if !strings.Contains(page, "prefers-color-scheme: dark") {
 		t.Errorf("no dark-mode rules")
+	}
+}
+
+func TestRender_HasHeaderWithLogoAndFooterWithContact(t *testing.T) {
+	text, page := Render(Message{Kind: "Khách mới", Title: "x"})
+	for _, want := range []string{`src="cid:elc-logo"`, "Khách mới", "0789 978 898", "dienmayelc.com.vn"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("HTML missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "0789 978 898") {
+		t.Errorf("text part has no footer: %q", text)
+	}
+	if len(LogoPNG) < 100 || string(LogoPNG[1:4]) != "PNG" {
+		t.Errorf("the embedded logo is not a PNG")
 	}
 }

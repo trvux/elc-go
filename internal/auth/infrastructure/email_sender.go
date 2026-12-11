@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"mime"
@@ -69,13 +70,14 @@ func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken
 	link := fmt.Sprintf("%s/magic-link#%s", s.appBaseURL, rawToken)
 	subject := "Đăng nhập dienmayelc.com.vn"
 	text, page := mailhtml.Render(mailhtml.Message{
+		Kind:       "Đăng nhập",
 		Preheader:  "Đường dẫn đăng nhập, hết hạn sau 10 phút.",
 		Title:      "Đăng nhập ELC",
 		Paragraphs: []string{"Bấm nút bên dưới để vào tài khoản. Đường dẫn hết hạn sau 10 phút."},
 		Buttons:    []mailhtml.Button{{Label: "Đăng nhập", URL: link}},
 		CodeHint:   "Không bấm được? Nhập mã này vào trang đăng nhập.",
 		Code:       code,
-		Footer:     "Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",
+		Note:       "Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",
 	})
 	return s.send(ctx, orDefault(s.loginTimeout, smtpLoginTimeout), to, subject, text, page)
 }
@@ -201,18 +203,35 @@ func buildMessage(from, to, subject, body string) string {
 // last so a client prefers it). Both go as quoted-printable: HTML lines are far longer than the
 // 998 characters a mail line may have, and the Vietnamese letters stay intact.
 func buildMultipart(from, to, subject, text, page string) string {
-	var raw [12]byte
-	_, _ = rand.Read(raw[:])
-	boundary := "elc-" + hex.EncodeToString(raw[:])
+	outer, inner := boundary(), boundary()
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\n", from, to, mime.QEncoding.Encode("utf-8", subject))
-	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
-	for _, part := range []struct{ kind, body string }{{"text/plain", text}, {"text/html", page}} {
-		fmt.Fprintf(&b, "--%s\r\nContent-Type: %s; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n%s\r\n", boundary, part.kind, quoted(part.body))
-	}
-	fmt.Fprintf(&b, "--%s--\r\n", boundary)
+	fmt.Fprintf(&b, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", outer)
+	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n%s\r\n", outer, quoted(text))
+	// The HTML and the logo it shows travel together (multipart/related), so the logo needs no
+	// remote image load.
+	fmt.Fprintf(&b, "--%s\r\nContent-Type: multipart/related; boundary=%q\r\n\r\n", outer, inner)
+	fmt.Fprintf(&b, "--%s\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n%s\r\n", inner, quoted(page))
+	fmt.Fprintf(&b, "--%s\r\nContent-Type: image/png; name=\"elc-logo.png\"\r\nContent-Transfer-Encoding: base64\r\nContent-ID: <%s>\r\nContent-Disposition: inline; filename=\"elc-logo.png\"\r\n\r\n%s\r\n", inner, mailhtml.LogoCID, wrap76(base64.StdEncoding.EncodeToString(mailhtml.LogoPNG)))
+	fmt.Fprintf(&b, "--%s--\r\n--%s--\r\n", inner, outer)
 	return b.String()
+}
+
+func boundary() string {
+	var raw [12]byte
+	_, _ = rand.Read(raw[:])
+	return "elc-" + hex.EncodeToString(raw[:])
+}
+
+// wrap76 breaks base64 into the 76-character lines a mail body allows.
+func wrap76(s string) string {
+	var b strings.Builder
+	for len(s) > 76 {
+		b.WriteString(s[:76] + "\r\n")
+		s = s[76:]
+	}
+	return b.String() + s
 }
 
 func quoted(s string) string {

@@ -263,6 +263,7 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 	// room keeps space for the tail and the line saying how many are left out.
 	room := maxText - len([]rune(tail)) - 40
 	mail := mailhtml.Message{
+		Kind:      "Tin gộp",
 		Preheader: fmt.Sprintf("%d khách mới nữa, gộp vì quá %d tin mỗi giờ.", len(items), capPerWindow),
 		Title:     fmt.Sprintf("%d khách mới nữa cần gọi lại", len(items)),
 		Notice: &mailhtml.Notice{Tone: mailhtml.ToneNeutral,
@@ -593,6 +594,7 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 		}
 	}
 	mail := mailhtml.Message{
+		Kind:      "Khách mới",
 		Preheader: strings.TrimSpace(item.Name + " " + item.Phone),
 		Title:     "Khách mới cần gọi lại",
 		Buttons:   []mailhtml.Button{{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"}},

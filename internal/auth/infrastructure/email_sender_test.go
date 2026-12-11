@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"io"
 	"mime"
 	"mime/multipart"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/mail"
 	"net/smtp"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -174,8 +176,11 @@ func TestSMTPEmailSender_SendText_DeliversAMailWithAnEncodedSubject(t *testing.T
 		if got := strings.ReplaceAll(strings.TrimSpace(parts["text/plain"]), "\r\n", "\n"); got != "Trang web có sự cố.\nKhách vẫn xem được." {
 			t.Errorf("text part: %q", got)
 		}
-		if h := parts["text/html"]; !strings.Contains(h, "<h1") || !strings.Contains(h, "Khách vẫn xem được.") {
-			t.Errorf("html part has no title or the alert text: %q", h)
+		if h := parts["text/html"]; !strings.Contains(h, "<h1") || !strings.Contains(h, "Khách vẫn xem được.") || !strings.Contains(h, "cid:elc-logo") {
+			t.Errorf("html part has no title, alert text or logo reference: %q", h)
+		}
+		if png := parts["image/png"]; len(png) < 100 || png[1:4] != "PNG" {
+			t.Errorf("the logo did not arrive as a PNG part")
 		}
 		for _, line := range strings.Split(header, "\r\n") {
 			for _, r := range line {
@@ -249,27 +254,41 @@ func TestSMTPEmailSender_DefaultCeilings(t *testing.T) {
 	}
 }
 
-// readParts splits a multipart/alternative mail into its decoded bodies by content type.
+// readParts splits a mail into its decoded bodies by content type, looking inside nested
+// multiparts (the HTML sits in multipart/related with the logo).
 func readParts(t *testing.T, data string) map[string]string {
 	t.Helper()
 	msg, err := mail.ReadMessage(strings.NewReader(data))
 	if err != nil {
 		t.Fatalf("parse mail: %v", err)
 	}
-	mt, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
-	if err != nil || mt != "multipart/alternative" {
-		t.Fatalf("content type %q: %v", msg.Header.Get("Content-Type"), err)
-	}
 	out := map[string]string{}
-	mr := multipart.NewReader(msg.Body, params["boundary"])
-	for {
-		p, err := mr.NextPart()
+	var walk func(header textproto.MIMEHeader, body io.Reader)
+	walk = func(header textproto.MIMEHeader, body io.Reader) {
+		kind, params, err := mime.ParseMediaType(header.Get("Content-Type"))
 		if err != nil {
-			break
+			t.Fatalf("content type %q: %v", header.Get("Content-Type"), err)
 		}
-		raw, _ := io.ReadAll(quotedprintable.NewReader(p))
-		kind, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		if strings.HasPrefix(kind, "multipart/") {
+			mr := multipart.NewReader(body, params["boundary"])
+			for {
+				p, err := mr.NextPart()
+				if err != nil {
+					return
+				}
+				walk(p.Header, p)
+			}
+		}
+		var r io.Reader = body
+		switch header.Get("Content-Transfer-Encoding") {
+		case "quoted-printable":
+			r = quotedprintable.NewReader(body)
+		case "base64":
+			r = base64.NewDecoder(base64.StdEncoding, body)
+		}
+		raw, _ := io.ReadAll(r)
 		out[kind] = string(raw)
 	}
+	walk(textproto.MIMEHeader(msg.Header), msg.Body)
 	return out
 }

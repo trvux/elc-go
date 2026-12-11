@@ -11,11 +11,21 @@
 package mailhtml
 
 import (
+	_ "embed"
 	"fmt"
 	"html"
 	"net/url"
 	"strings"
 )
+
+// LogoCID is the Content-ID the HTML uses for the logo; the sender attaches LogoPNG under it, so
+// the logo shows without the reader loading remote images. The mark is elc-temp/public/logo/logo.svg
+// at 160px (shown at 40px, sharp on 3x screens). Its blue is too dark on a dark page, so it always
+// sits on a white plate (the project's own note on the logo in dark mode, design-system/GAPS.md).
+const LogoCID = "elc-logo"
+
+//go:embed elc-logo.png
+var LogoPNG []byte
 
 // Tone picks the colour of a Notice.
 type Tone int
@@ -49,6 +59,7 @@ type Button struct {
 // Message is everything one mail says. Empty parts are left out.
 type Message struct {
 	Preheader  string // the grey preview line in the inbox list
+	Kind       string // what this mail is, small, at the right of the header ("Khách mới")
 	Title      string
 	Notice     *Notice
 	Paragraphs []string // the first sits under the title (unless a Notice does); the rest go in a tile
@@ -56,7 +67,7 @@ type Message struct {
 	CodeHint   string   // the line above the code
 	Code       string   // a short code to type by hand, in its own tile
 	Tiles      [][]Field
-	Footer     string
+	Note       string // a line of small print under the body ("bỏ qua nếu không phải bạn")
 }
 
 // Light theme; the dark one is in darkCSS.
@@ -117,9 +128,10 @@ func renderText(m Message) string {
 	if m.Code != "" {
 		fmt.Fprintf(&b, "\n%s: %s\n", strings.TrimRight(strings.TrimSpace(m.CodeHint), ":."), m.Code)
 	}
-	if m.Footer != "" {
-		b.WriteString("\n" + m.Footer + "\n")
+	if m.Note != "" {
+		b.WriteString("\n" + m.Note + "\n")
 	}
+	b.WriteString("\n" + footerText + "\n")
 	return b.String()
 }
 
@@ -151,6 +163,17 @@ func safeHref(raw string) (string, bool) {
 	return safeURL(raw)
 }
 
+// The footer is the same in every mail. Only facts the site already publishes: the Zalo number is
+// elc-temp/v2/lib/site.ts (ZALO), the address of the company is left out until it is read from the
+// branches table rather than typed here.
+const (
+	footerName  = "ELC"
+	footerZalo  = "Zalo 0789 978 898"
+	footerSite  = "dienmayelc.com.vn"
+	footerText  = footerName + " · " + footerZalo + " · " + footerSite
+	siteURLHref = "https://dienmayelc.com.vn"
+)
+
 const gap = `<div style="height:12px;line-height:12px;font-size:0;">&nbsp;</div>`
 
 func tile(inner string) string {
@@ -170,6 +193,7 @@ func RenderHTML(m Message) string {
 	}
 	fmt.Fprintf(&b, `<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" class="pg" bgcolor="%s" style="background:%s;"><tr><td align="center" style="padding:24px 12px;">`, pageBg, pageBg)
 	fmt.Fprintf(&b, `<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;"><tr><td>`)
+	b.WriteString(header(m.Kind))
 
 	// Top block: brand (+ urgency tag), title, the one quiet line, the actions.
 	var hero strings.Builder
@@ -177,12 +201,14 @@ func RenderHTML(m Message) string {
 	if n := m.Notice; n != nil {
 		switch n.Tone {
 		case ToneWarn:
-			tag = fmt.Sprintf(` <span class="wr" style="color:%s;">· GẤP</span>`, warn)
+			tag = fmt.Sprintf(`<span class="wr" style="color:%s;">GẤP</span>`, warn)
 		case ToneBad:
-			tag = fmt.Sprintf(` <span class="br" style="color:%s;">· LỖI</span>`, bad)
+			tag = fmt.Sprintf(`<span class="br" style="color:%s;">LỖI</span>`, bad)
 		}
 	}
-	fmt.Fprintf(&hero, `<div class="hx" style="margin:0 0 48px;font-size:12px;line-height:16px;letter-spacing:.14em;font-weight:500;color:%s;">ELC%s</div>`, heroInk, tag)
+	if tag != "" {
+		fmt.Fprintf(&hero, `<div style="margin:0 0 20px;font-size:12px;line-height:16px;letter-spacing:.14em;font-weight:500;">%s</div>`, tag)
+	}
 	if m.Title != "" {
 		fmt.Fprintf(&hero, `<h1 class="hx" style="margin:0 0 12px;font-size:30px;line-height:38px;font-weight:400;letter-spacing:-.03em;color:%s;">%s</h1>`, heroInk, esc(m.Title))
 	}
@@ -239,11 +265,30 @@ func RenderHTML(m Message) string {
 		}
 		b.WriteString(gap + tile(fieldRows(fields)))
 	}
-	if m.Footer != "" {
-		fmt.Fprintf(&b, `<p class="mu" style="margin:16px 12px 0;font-family:%s;font-size:13px;line-height:20px;color:%s;">%s</p>`, sans, muted, para(m.Footer))
+	if m.Note != "" {
+		fmt.Fprintf(&b, `<p class="mu" style="margin:16px 12px 0;font-family:%s;font-size:13px;line-height:20px;color:%s;">%s</p>`, sans, muted, para(m.Note))
 	}
+	b.WriteString(footer())
 	b.WriteString(`</td></tr></table></td></tr></table></body></html>`)
 	return b.String()
+}
+
+// header: the logo on a white plate at the left, what the mail is at the right. It sits on the
+// page, outside the tiles, so the first tile is the mail's own subject.
+func header(kind string) string {
+	right := ""
+	if kind != "" {
+		right = fmt.Sprintf(`<td align="right" valign="middle" class="mu" style="font-family:%s;font-size:13px;line-height:16px;color:%s;">%s</td>`, sans, muted, esc(kind))
+	}
+	return fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;"><tr>`+
+		`<td width="48" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:12px;padding:4px;"><img src="cid:%s" width="40" height="40" alt="ELC" style="display:block;width:40px;height:40px;border:0;"></td></tr></table></td>%s</tr></table>`, LogoCID, right)
+}
+
+// footer: who sends it and how to reach them, small and muted, on the page under the last tile.
+func footer() string {
+	return fmt.Sprintf(`<div class="mu" style="margin:24px 12px 0;padding-top:16px;border-top:1px solid %s;font-family:%s;font-size:12px;line-height:20px;color:%s;">`+
+		`<span class="tx" style="color:%s;font-weight:500;">%s</span><br>%s · <a class="mu" href="%s" style="color:%s;text-decoration:underline;">%s</a></div>`,
+		line, sans, muted, ink, footerName, footerZalo, siteURLHref, muted, footerSite)
 }
 
 // fieldRows is a two-column list inside a tile, a hairline between rows and none after the last.
@@ -290,7 +335,7 @@ func fieldRows(fields []Field) string {
 func FromText(body string) Message {
 	body = strings.ReplaceAll(strings.TrimSpace(body), "\r\n", "\n")
 	title, rest, _ := strings.Cut(body, "\n")
-	m := Message{Title: strings.TrimSpace(title), Preheader: strings.TrimSpace(title)}
+	m := Message{Kind: "Cảnh báo", Title: strings.TrimSpace(title), Preheader: strings.TrimSpace(title)}
 	for _, block := range strings.Split(rest, "\n\n") {
 		if block = strings.TrimSpace(block); block != "" {
 			m.Paragraphs = append(m.Paragraphs, block)
