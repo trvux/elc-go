@@ -187,7 +187,7 @@ func main() {
 	)
 	authpresentation.RegisterRoutes(router, authHandler, tokenIssuer)
 
-	// Admins link their own Zalo to the alert bot. Without ZALO_BOT_TOKEN the routes answer 503
+	// Staff link their own Zalo to the alert bot. Without ZALO_BOT_TOKEN the routes answer 503
 	// and alerts still go out by email. The client has no Timeout on purpose: getUpdates waits
 	// several seconds, and each call is bounded by its context instead.
 	var zaloLinks authpresentation.ZaloLinks // stays a nil interface when Zalo is off
@@ -224,12 +224,12 @@ func main() {
 	}
 
 	inquiryRepo := inquiryinfra.NewPostgresInquiryRepository(pool)
-	// New form leads are announced to the same people as the alerts: Zalo first, admin email as
-	// the fallback (elc-go#55).
+	// New form leads are announced to every active staff member who linked Zalo (wider than the
+	// alerts, elc-go#108): Zalo first, admin email as the fallback (elc-go#55).
 	var leadChat inquiryapplication.StaffChat // stays a nil interface without a bot
 	if alertCfg.ZaloToken != "" {
 		leadChat = zaloStaffChat{
-			to:  alert.Union(alertCfg.ZaloChatIDs, alertCfg.ZaloLinked, log),
+			to:  alert.Union(alertCfg.ZaloChatIDs, zaloLinkRepo.ZaloLeadRecipients, log),
 			bot: zalobot.New(alert.ZaloAPIBase, alertCfg.ZaloToken, &http.Client{}),
 		}
 	}

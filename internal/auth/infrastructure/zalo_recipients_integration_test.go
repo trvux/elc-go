@@ -281,6 +281,47 @@ func TestZaloRecipientsAreActiveAdminsAndSuperAdminsOnly(t *testing.T) {
 	}
 }
 
+func TestZaloLeadRecipientsAreActiveStaff(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	seedLinkedUser(t, pool, "admin", "active", "zz-r-admin")
+	seedLinkedUser(t, pool, "super_admin", "active", "zz-r-super")
+	user := seedLinkedUser(t, pool, "user", "active", "zz-r-user")
+	seedLinkedUser(t, pool, "member", "active", "zz-r-member")
+	seedLinkedUser(t, pool, "user", "disabled", "zz-r-disabled")
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM zalo_recipients WHERE chat_id LIKE 'zz-r-%'`) })
+	leads := func() map[string]bool {
+		t.Helper()
+		ids, err := NewPostgresZaloLinkRepository(pool).ZaloLeadRecipients(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, id := range ids {
+			got[id] = true
+		}
+		return got
+	}
+
+	got := leads()
+	for _, want := range []string{"zz-r-admin", "zz-r-super", "zz-r-user"} {
+		if !got[want] {
+			t.Errorf("%s should receive lead notices", want)
+		}
+	}
+	for _, not := range []string{"zz-r-member", "zz-r-disabled"} {
+		if got[not] {
+			t.Errorf("%s should not receive lead notices", not)
+		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE users SET status = 'disabled' WHERE id = $1`, user); err != nil {
+		t.Fatal(err)
+	}
+	if leads()["zz-r-user"] {
+		t.Error("a disabled user still receives lead notices")
+	}
+}
+
 func TestZaloDemotedOrDisabledAdminStopsReceivingAtTheNextSend(t *testing.T) {
 	pool := zaloPool(t)
 	ctx := context.Background()
@@ -301,13 +342,13 @@ func TestZaloDemotedOrDisabledAdminStopsReceivingAtTheNextSend(t *testing.T) {
 	}
 }
 
-// An admin demoted or disabled after asking for a code must not be told "registered".
-func TestZaloLinkRefusesAnAccountThatCannotReceiveAlerts(t *testing.T) {
+// An account disabled or moved to member after asking for a code must not be told "registered".
+func TestZaloLinkRefusesAnAccountThatIsNotActiveStaff(t *testing.T) {
 	pool := zaloPool(t)
 	ctx := context.Background()
 	repo := NewPostgresZaloLinkRepository(pool)
 	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM zalo_recipients WHERE chat_id LIKE 'zz-e-%'`) })
-	cases := []struct{ name, role, status string }{{"demoted", "user", "active"}, {"disabled", "admin", "disabled"}, {"member", "member", "active"}}
+	cases := []struct{ name, role, status string }{{"disabled", "admin", "disabled"}, {"member", "member", "active"}}
 	for _, c := range cases {
 		uid := mustSeedUserID(ctx, t, pool)
 		if _, err := pool.Exec(ctx, `UPDATE users SET role = $2::auth_role, status = $3::auth_user_status WHERE id = $1`, uid, c.role, c.status); err != nil {
@@ -327,5 +368,23 @@ func TestZaloLinkRefusesAnAccountThatCannotReceiveAlerts(t *testing.T) {
 		if n := countRows(t, pool, `SELECT count(*) FROM zalo_link_codes WHERE code_hash = $1 AND used_at IS NOT NULL`, hash); n != 0 {
 			t.Errorf("%s: the code was spent", c.name)
 		}
+	}
+}
+
+func TestZaloAUserCanLinkWithACode(t *testing.T) {
+	pool := zaloPool(t)
+	ctx := context.Background()
+	repo := NewPostgresZaloLinkRepository(pool)
+	t.Cleanup(func() { _, _ = pool.Exec(ctx, `DELETE FROM zalo_recipients WHERE chat_id = 'zz-u-chat'`) })
+	uid := mustSeedUserID(ctx, t, pool)
+	if _, err := pool.Exec(ctx, `UPDATE users SET role = 'user', status = 'active' WHERE id = $1`, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.ReplaceCode(ctx, uid, "zz-u-hash", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := repo.Link(ctx, "zz-u-hash", "zz-u-chat", "x", time.Now())
+	if err != nil || res.Outcome != domain.ZaloLinkedNow {
+		t.Fatalf("%+v, %v, want linked", res, err)
 	}
 }
