@@ -104,6 +104,14 @@ Code chia theo **module nghiệp vụ** (`internal/<module>`), mỗi module có 
 - Chưa có cảnh báo khi web (Next) sập hoặc đĩa đầy (elc-go#9, cần quyết định).
 - Bảng `urls` và router là nguồn duy nhất của URL; không thêm luật URL ở nginx hay code khác (`routing/`).
 
-## Chưa kiểm khi viết bản này
+## Đã kiểm trên máy chủ (12/12/2026, lệnh chỉ đọc)
 
-Phần máy chủ tôi chỉ đọc từ cấu hình, chưa đối chiếu trực tiếp trên VPS: nginx và Cloudflare đứng trước Next ở đúng thứ tự trên sơ đồ; Next chạy bằng pm2 cùng máy; watchdog đã được cài thật (`deploy/alert-watchdog.md` ghi "cài một lần, chủ dự án bảo mới làm"). Nếu bạn biết chỗ nào lệch, sửa ở đây.
+- Cloudflare đứng trước nginx: có `/etc/nginx/conf.d/cloudflare-realip.conf` (lấy IP thật khách từ Cloudflare).
+- nginx 1.24 nghe 80 và 443, chuyển `dienmayelc.com.vn` (và www) tới `localhost:3000`.
+- Next chạy bằng pm2, tiến trình `elc-tem` (thư mục `/var/www/elc-tem`), nghe `127.0.0.1:3000`.
+- API Go: container `elc-go` nghe `127.0.0.1:8090`; Postgres nằm trong container `elc-postgres`, không mở cổng ra ngoài.
+- Không có container Redis trên production.
+- Watchdog `elc-alert-watchdog` đã cài và `active` + `enabled`.
+- Cron sao lưu 03:00 có thật.
+
+Mỗi lần merge code vào `main` là deploy: thực tế đúng như `CONTRIBUTING.md` mô tả (mọi lần chạy `deploy.yml` hôm nay đều thành công).
