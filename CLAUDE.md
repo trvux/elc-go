@@ -9,7 +9,7 @@ Làm theo [CONTRIBUTING.md](CONTRIBUTING.md). Thêm:
 
 ## Định tuyến URL đã có pattern, bắt buộc tuân theo
 
-Áp dụng khi chạm tới slug, đường dẫn, redirect, 308/410, bảng `urls`, `slug_registry`, `proxy.ts`, route trong `app/`, trigger URL, nginx, sitemap, noindex.
+Áp dụng khi chạm tới slug, đường dẫn, redirect, 308/410, bảng `urls`, `proxy.ts`, route trong `app/`, trigger URL, nginx, sitemap, noindex.
 
 Đọc trước khi sửa: `docs/architecture/routing/` (thiết kế, ba ADR; ADR 0003 sửa một phần thiết kế). Việc theo lát và tiến độ: trvux/elc-temp#64.
 
