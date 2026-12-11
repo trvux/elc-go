@@ -273,7 +273,7 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 		name := strings.TrimSpace(cut(item.Name, maxName))
 		when := item.CreatedAt.In(vietnam).Format("15:04")
 		if i < maxDigestRows {
-			mail.Fields = append(mail.Fields, mailhtml.Field{Label: when + " " + name, Value: item.Phone, Href: telHref(item.Phone)})
+			mail.Fields = append(mail.Fields, mailhtml.Field{Label: when + " " + name, Value: item.Phone, Href: telHref(item.Phone), Mono: true})
 		} else if i == maxDigestRows {
 			mail.Paragraphs = append(mail.Paragraphs, fmt.Sprintf("… và %d khách khác, xem trong admin.", len(items)-i))
 		}
@@ -583,7 +583,7 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 	for i := range fields {
 		switch fields[i].Label {
 		case "SĐT":
-			fields[i].Href = telHref(fields[i].Value)
+			fields[i].Href, fields[i].Mono = telHref(fields[i].Value), true
 		case "Email":
 			if !strings.ContainsAny(fields[i].Value, " \t\r\n\"'<>") {
 				fields[i].Href = "mailto:" + fields[i].Value
@@ -597,7 +597,7 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 		Button:    &mailhtml.Button{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"},
 	}
 	if when := urgentLabels[urgency]; when != "" {
-		mail.Notice = &mailhtml.Notice{Tone: mailhtml.ToneWarn, Text: "Gấp: khách muốn được gọi " + when + "."}
+		mail.Notice = &mailhtml.Notice{Tone: mailhtml.ToneWarn, Text: "Khách muốn được gọi " + when + "."}
 	}
 	return note{Text: cut(b.String(), maxText-len([]rune(tail))) + tail, Mail: mail}
 }
