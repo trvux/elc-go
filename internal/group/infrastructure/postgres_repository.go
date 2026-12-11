@@ -16,15 +16,13 @@ import (
 	"github.com/trvux/elc-go/internal/platform/apperr"
 )
 
-// mapSlugConflict maps the group_categories slug-uniqueness trigger's raised
-// exception (SQLSTATE P0001, message already in user-facing Vietnamese) to a
-// 409 instead of leaking it as a raw 500 — same "map a known DB condition to
-// an apperr here" convention as auth's unique-constraint mapping and page's
-// Update TOCTOU fix.
+// mapSlugConflict turns a duplicate slug among active groups (unique index, SQLSTATE 23505)
+// into a 409. Clashes with other content types are raised by the urls trigger and handled
+// by the HTTP error writer (routing 1.8).
 func mapSlugConflict(err error) error {
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "P0001" {
-		return apperr.NewConflictError(pgErr.Message)
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "group_categories_slug_unique_active" {
+		return apperr.NewConflictError("Slug nhóm danh mục đã tồn tại")
 	}
 	return nil
 }
