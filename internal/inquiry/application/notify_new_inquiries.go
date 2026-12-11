@@ -11,6 +11,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/trvux/elc-go/internal/platform/mailhtml"
 )
 
 // StaffChat is the private chat channel staff linked themselves to (the Zalo bot).
@@ -19,9 +20,15 @@ type StaffChat interface {
 	Send(ctx context.Context, chatID, text string) error
 }
 
-// Mailer sends one plain-text mail.
+// Mailer sends one mail with a plain-text and an HTML body.
 type Mailer interface {
-	SendText(ctx context.Context, to, subject, body string) error
+	SendRich(ctx context.Context, to, subject, text, html string) error
+}
+
+// note is one lead (or digest) told two ways: Text for the chat, Mail for the mailbox.
+type note struct {
+	Text string
+	Mail mailhtml.Message
 }
 
 // Staff is one active account that is told about leads.
@@ -61,7 +68,8 @@ const (
 	unrecordedHold = time.Hour
 
 	// notifyBatch is large so one digest can take a whole burst.
-	notifyBatch = 500
+	maxDigestRows = 100 // rows of the mail table; the rest is one line
+	notifyBatch   = 500
 	// capPerWindow leads get their own message in any capWindow; the rest share at most one
 	// digest per capWindow. The bot's monthly quota is shared with the system alerts (elc-go#106).
 	capPerWindow = 5
@@ -193,7 +201,7 @@ func (n *InquiryNotifier) digest(ctx context.Context, items []*domain.Notificati
 		n.postpone(ctx, items, next, "over the hourly cap")
 		return
 	}
-	reason := n.sendDigest(ctx, n.digestText(items))
+	reason := n.sendDigest(ctx, n.digestNote(items))
 	if reason == "" {
 		n.digested = now
 		n.log.Info("inquiry digest sent", zap.Int("leads", len(items)))
@@ -222,9 +230,9 @@ func (n *InquiryNotifier) postpone(ctx context.Context, items []*domain.Notifica
 
 // sendDigest sends to every chat and to the admins with no chat. It is empty when someone got it,
 // otherwise it says why nobody did.
-func (n *InquiryNotifier) sendDigest(ctx context.Context, text string) (reason string) {
+func (n *InquiryNotifier) sendDigest(ctx context.Context, text note) (reason string) {
 	var once domain.Notification // collects who has this one message
-	failed, _, reason := n.sendChat(ctx, &once, text)
+	failed, _, reason := n.sendChat(ctx, &once, text.Text)
 	for id, err := range failed {
 		n.log.Warn("inquiry digest: a chat refused", zap.String("chat", chatKey(id)), zap.Error(err))
 	}
@@ -248,22 +256,52 @@ func (n *InquiryNotifier) sendDigest(ctx context.Context, text string) (reason s
 	return reason
 }
 
-func (n *InquiryNotifier) digestText(items []*domain.Notification) string {
+func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 	tail := "Xem: " + n.siteURL + "/admin/inquiries"
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d khách mới nữa cần gọi lại\n(Quá %d tin mỗi giờ nên gộp lại. Nếu lạ, có thể form đang bị spam.)\n", len(items), capPerWindow)
 	// room keeps space for the tail and the line saying how many are left out.
 	room := maxText - len([]rune(tail)) - 40
-	for i, item := range items {
-		line := fmt.Sprintf("- %s %s: %s\n", item.CreatedAt.In(vietnam).Format("15:04"),
-			strings.TrimSpace(cut(item.Name, maxName)), item.Phone)
-		if len([]rune(b.String()))+len([]rune(line)) > room {
-			fmt.Fprintf(&b, "… và %d khách khác\n", len(items)-i)
-			break
-		}
-		b.WriteString(line)
+	mail := mailhtml.Message{
+		Preheader: fmt.Sprintf("%d khách mới nữa, gộp vì quá %d tin mỗi giờ.", len(items), capPerWindow),
+		Title:     fmt.Sprintf("%d khách mới nữa cần gọi lại", len(items)),
+		Notice: &mailhtml.Notice{Tone: mailhtml.ToneWarn,
+			Text: fmt.Sprintf("Quá %d tin mỗi giờ nên gộp lại. Nếu lạ, có thể form đang bị spam.", capPerWindow)},
+		Button: &mailhtml.Button{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"},
 	}
-	return b.String() + tail
+	for i, item := range items {
+		name := strings.TrimSpace(cut(item.Name, maxName))
+		when := item.CreatedAt.In(vietnam).Format("15:04")
+		if i < maxDigestRows {
+			mail.Fields = append(mail.Fields, mailhtml.Field{Label: when + " " + name, Value: item.Phone, Href: telHref(item.Phone)})
+		} else if i == maxDigestRows {
+			mail.Paragraphs = append(mail.Paragraphs, fmt.Sprintf("… và %d khách khác, xem trong admin.", len(items)-i))
+		}
+		line := fmt.Sprintf("- %s %s: %s\n", when, name, item.Phone)
+		if room >= 0 && len([]rune(b.String()))+len([]rune(line)) > room {
+			fmt.Fprintf(&b, "… và %d khách khác\n", len(items)-i)
+			room = -1
+			continue
+		}
+		if room >= 0 {
+			b.WriteString(line)
+		}
+	}
+	return note{Text: b.String() + tail, Mail: mail}
+}
+
+// telHref is a tel: link from a phone as typed, or "" when it holds nothing dialable.
+func telHref(phone string) string {
+	var d strings.Builder
+	for i, r := range phone {
+		if (r >= '0' && r <= '9') || (r == '+' && i == 0) {
+			d.WriteRune(r)
+		}
+	}
+	if len(d.String()) < 6 {
+		return ""
+	}
+	return "tel:" + d.String()
 }
 
 // one handles a single lead, so a failure or a bug on it does not stop the others.
@@ -288,7 +326,7 @@ func (n *InquiryNotifier) record(item *domain.Notification, err error) {
 }
 
 func (n *InquiryNotifier) notify(ctx context.Context, item *domain.Notification) error {
-	text := n.text(item)
+	text := n.note(item)
 	var staff []Staff
 	var staffErr error
 	if n.staff != nil {
@@ -307,7 +345,7 @@ func (n *InquiryNotifier) notify(ctx context.Context, item *domain.Notification)
 		}
 	}
 
-	failed, nobody, reason := n.sendChat(ctx, item, text)
+	failed, nobody, reason := n.sendChat(ctx, item, text.Text)
 	for id, err := range failed {
 		if item.Attempts >= escalateAfter && n.escalate(ctx, item, staff, id, text, err) {
 			delete(failed, id)
@@ -401,7 +439,7 @@ func (n *InquiryNotifier) sendChat(ctx context.Context, item *domain.Notificatio
 
 // escalate mails the lead to the owner of a chat that keeps failing and tells the admins. It
 // reports whether that person now has the lead.
-func (n *InquiryNotifier) escalate(ctx context.Context, item *domain.Notification, staff []Staff, chatID, text string, cause error) bool {
+func (n *InquiryNotifier) escalate(ctx context.Context, item *domain.Notification, staff []Staff, chatID string, text note, cause error) bool {
 	who, outcome, has := "chat cấu hình sẵn, không gắn tài khoản", "Không có email để gửi thay.", false
 	if i := slices.IndexFunc(staff, func(s Staff) bool { return s.ChatID == chatID }); i >= 0 {
 		who = fmt.Sprintf("%s (%s)", staff[i].Name, staff[i].Email)
@@ -448,7 +486,7 @@ func (n *InquiryNotifier) adminsOffChat(staff []Staff) []string {
 }
 
 // mailOne sends the lead to one mailbox unless it already has it.
-func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification, to, text string) error {
+func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification, to string, text note) error {
 	if n.mail == nil {
 		return fmt.Errorf("not set up")
 	}
@@ -458,7 +496,8 @@ func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	if err := n.mail.SendText(sendCtx, to, notifySubject, text); err != nil {
+	plain, page := mailhtml.Render(text.Mail)
+	if err := n.mail.SendRich(sendCtx, to, notifySubject, plain, page); err != nil {
 		return err
 	}
 	item.Delivered = append(item.Delivered, mark)
@@ -466,7 +505,7 @@ func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification
 }
 
 // sendMail succeeds when at least one admin mailbox has it.
-func (n *InquiryNotifier) sendMail(ctx context.Context, item *domain.Notification, text string) error {
+func (n *InquiryNotifier) sendMail(ctx context.Context, item *domain.Notification, text note) error {
 	// An admin known only from the accounts may have it already.
 	sent := slices.ContainsFunc(item.Delivered, func(d string) bool { return strings.HasPrefix(d, mailed) })
 	if !sent && (n.mail == nil || len(n.mailTo) == 0) {
@@ -486,7 +525,7 @@ func (n *InquiryNotifier) sendMail(ctx context.Context, item *domain.Notificatio
 	return last
 }
 
-func (n *InquiryNotifier) text(item *domain.Notification) string {
+func (n *InquiryNotifier) note(item *domain.Notification) note {
 	var answers map[string]any
 	_ = json.Unmarshal(item.QualifyData, &answers) // extra detail only; a bad value is left out
 	answer := func(key string) string {
@@ -495,9 +534,13 @@ func (n *InquiryNotifier) text(item *domain.Notification) string {
 	}
 
 	var b strings.Builder
+	var fields []mailhtml.Field
 	line := func(label, value string) {
 		if value != "" {
 			fmt.Fprintf(&b, "%s: %s\n", label, value)
+			if label != "GẤP" { // the mail shows urgency as a box, not a row
+				fields = append(fields, mailhtml.Field{Label: label, Value: value})
+			}
 		}
 	}
 	deref := func(s *string) string {
@@ -528,14 +571,35 @@ func (n *InquiryNotifier) text(item *domain.Notification) string {
 	line("Lời nhắn", cut(deref(item.Message), maxMessage))
 	if brief := answer("brief"); brief != "" {
 		b.WriteString(cut(brief, maxBrief) + "\n")
+		fields = append(fields, mailhtml.Field{Value: cut(brief, maxBrief)})
 	}
 	if item.Attachments > 0 {
 		fmt.Fprintf(&b, "Đính kèm: %d tệp\n", item.Attachments)
+		fields = append(fields, mailhtml.Field{Label: "Đính kèm", Value: fmt.Sprintf("%d tệp", item.Attachments)})
 	}
 	line("Gửi lúc", item.CreatedAt.In(vietnam).Format("15:04 02/01"))
 
 	tail := "Xem: " + n.siteURL + "/admin/inquiries"
-	return cut(b.String(), maxText-len([]rune(tail))) + tail
+	for i := range fields {
+		switch fields[i].Label {
+		case "SĐT":
+			fields[i].Href = telHref(fields[i].Value)
+		case "Email":
+			if !strings.ContainsAny(fields[i].Value, " \t\r\n\"'<>") {
+				fields[i].Href = "mailto:" + fields[i].Value
+			}
+		}
+	}
+	mail := mailhtml.Message{
+		Preheader: strings.TrimSpace(item.Name + " " + item.Phone),
+		Title:     "Khách mới cần gọi lại",
+		Fields:    fields,
+		Button:    &mailhtml.Button{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"},
+	}
+	if when := urgentLabels[urgency]; when != "" {
+		mail.Notice = &mailhtml.Notice{Tone: mailhtml.ToneWarn, Text: "Gấp: khách muốn được gọi " + when + "."}
+	}
+	return note{Text: cut(b.String(), maxText-len([]rune(tail))) + tail, Mail: mail}
 }
 
 func leadLabel(t domain.LeadType) string {

@@ -8,9 +8,9 @@ import (
 
 func TestBuildMessage_EncodesANonASCIISubject(t *testing.T) {
 	const subject = "Đăng nhập dienmayelc.com.vn"
-	msg := buildMessage("no-reply@example.com", "a@example.com", subject, "nội dung")
+	msg := buildMultipart("no-reply@example.com", "a@example.com", subject, "nội dung", "<p>nội dung</p>")
 
-	header, body, _ := strings.Cut(msg, "\r\n\r\n")
+	header, _, _ := strings.Cut(msg, "\r\n\r\n")
 	line := ""
 	for _, l := range strings.Split(header, "\r\n") {
 		if strings.HasPrefix(l, "Subject: ") {
@@ -30,13 +30,13 @@ func TestBuildMessage_EncodesANonASCIISubject(t *testing.T) {
 			}
 		}
 	}
-	if body != "nội dung" {
-		t.Fatalf("the body must stay UTF-8 as written: %q", body)
+	if got := readParts(t, msg)["text/plain"]; strings.TrimSpace(got) != "nội dung" {
+		t.Fatalf("the text part must decode back to UTF-8 as written: %q", got)
 	}
 }
 
 func TestBuildMessage_LeavesAnASCIISubjectAlone(t *testing.T) {
-	msg := buildMessage("f@example.com", "t@example.com", "Plain subject", "x")
+	msg := buildMultipart("f@example.com", "t@example.com", "Plain subject", "x", "<p>x</p>")
 	if !strings.Contains(msg, "\r\nSubject: Plain subject\r\n") {
 		t.Fatalf("an ASCII subject changed:\n%s", msg)
 	}
@@ -45,7 +45,7 @@ func TestBuildMessage_LeavesAnASCIISubjectAlone(t *testing.T) {
 // A subject carrying a line break (CRLF or a bare LF or CR) must not start a new header line.
 func TestBuildMessage_ASubjectCannotAddAHeader(t *testing.T) {
 	for _, subject := range []string{"hi\r\nBcc: evil@example.com", "hi\nBcc: evil@example.com", "hi\rBcc: evil@example.com"} {
-		msg := buildMessage("f@example.com", "t@example.com", subject, "x")
+		msg := buildMultipart("f@example.com", "t@example.com", subject, "x", "<p>x</p>")
 		header, _, _ := strings.Cut(msg, "\r\n\r\n")
 		for _, l := range strings.Split(header, "\r\n") {
 			if strings.HasPrefix(l, "Bcc:") || strings.ContainsAny(l, "\r\n") {

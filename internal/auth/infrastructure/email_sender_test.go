@@ -4,7 +4,11 @@ import (
 	"bufio"
 	"context"
 	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strings"
 	"testing"
@@ -54,7 +58,7 @@ func TestSMTPEmailSender_send_RespectsContextCancellation(t *testing.T) {
 	}()
 
 	start := time.Now()
-	err = sender.send(ctx, smtpLoginTimeout, "to@example.com", "subject", "body")
+	err = sender.send(ctx, smtpLoginTimeout, "to@example.com", "subject", "body", "<p>body</p>")
 	elapsed := time.Since(start)
 
 	if err == nil {
@@ -146,7 +150,7 @@ func fakeSMTP(t *testing.T) (host, port string, mail <-chan [3]string) {
 	return host, port, got
 }
 
-// An alert goes through a whole SMTP conversation as a plain-text UTF-8 mail whose Subject is
+// An alert goes through a whole SMTP conversation as a text + HTML UTF-8 mail whose Subject is
 // ASCII-safe (RFC 2047), because header lines must not carry raw UTF-8.
 func TestSMTPEmailSender_SendText_DeliversAMailWithAnEncodedSubject(t *testing.T) {
 	host, port, mail := fakeSMTP(t)
@@ -161,16 +165,17 @@ func TestSMTPEmailSender_SendText_DeliversAMailWithAnEncodedSubject(t *testing.T
 		if !strings.Contains(from, "no-reply@example.com") || !strings.Contains(rcpt, "admin@example.com") {
 			t.Errorf("envelope: from %q, to %q", from, rcpt)
 		}
-		header, body, _ := strings.Cut(data, "\r\n\r\n")
+		header, _, _ := strings.Cut(data, "\r\n\r\n")
 		if !strings.Contains(header, "Subject: =?utf-8?q?") {
 			t.Errorf("Subject is not encoded:\n%s", header)
 		}
-		if !strings.Contains(header, "charset=UTF-8") {
-			t.Errorf("no UTF-8 content type:\n%s", header)
-		}
+		parts := readParts(t, data)
 		// SMTP carries line breaks as CRLF.
-		if got := strings.ReplaceAll(strings.TrimSpace(body), "\r\n", "\n"); got != "Trang web có sự cố.\nKhách vẫn xem được." {
-			t.Errorf("body: %q", body)
+		if got := strings.ReplaceAll(strings.TrimSpace(parts["text/plain"]), "\r\n", "\n"); got != "Trang web có sự cố.\nKhách vẫn xem được." {
+			t.Errorf("text part: %q", got)
+		}
+		if h := parts["text/html"]; !strings.Contains(h, "<h1") || !strings.Contains(h, "Khách vẫn xem được.") {
+			t.Errorf("html part has no title or the alert text: %q", h)
 		}
 		for _, line := range strings.Split(header, "\r\n") {
 			for _, r := range line {
@@ -242,4 +247,29 @@ func TestSMTPEmailSender_DefaultCeilings(t *testing.T) {
 	if smtpLoginTimeout != 10*time.Second || smtpTextTimeout != 30*time.Second {
 		t.Fatalf("login %v, text %v", smtpLoginTimeout, smtpTextTimeout)
 	}
+}
+
+// readParts splits a multipart/alternative mail into its decoded bodies by content type.
+func readParts(t *testing.T, data string) map[string]string {
+	t.Helper()
+	msg, err := mail.ReadMessage(strings.NewReader(data))
+	if err != nil {
+		t.Fatalf("parse mail: %v", err)
+	}
+	mt, params, err := mime.ParseMediaType(msg.Header.Get("Content-Type"))
+	if err != nil || mt != "multipart/alternative" {
+		t.Fatalf("content type %q: %v", msg.Header.Get("Content-Type"), err)
+	}
+	out := map[string]string{}
+	mr := multipart.NewReader(msg.Body, params["boundary"])
+	for {
+		p, err := mr.NextPart()
+		if err != nil {
+			break
+		}
+		raw, _ := io.ReadAll(quotedprintable.NewReader(p))
+		kind, _, _ := mime.ParseMediaType(p.Header.Get("Content-Type"))
+		out[kind] = string(raw)
+	}
+	return out
 }
