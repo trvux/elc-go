@@ -308,6 +308,11 @@ func (s *ZaloLinkService) Status(ctx context.Context, userID string) (bool, stri
 }
 
 // Unlink removes the user's link and any code still waiting.
+// CancelCode drops the code the user is waiting on; an existing link is left alone.
+func (s *ZaloLinkService) CancelCode(ctx context.Context, userID string) error {
+	return s.repo.CancelCode(ctx, userID)
+}
+
 func (s *ZaloLinkService) Unlink(ctx context.Context, userID string) error {
 	return s.repo.Unlink(ctx, userID)
 }

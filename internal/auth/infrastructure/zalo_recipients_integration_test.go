@@ -161,6 +161,19 @@ func TestZaloRepositoryLinkRules(t *testing.T) {
 	if n := countRows(t, pool, `SELECT count(*) FROM zalo_link_codes WHERE user_id = $1`, b); n != 1 {
 		t.Errorf("%d codes for b, want 1", n)
 	}
+	// cancelling a code drops only the waiting code (#82): a keeps its link, b loses its code
+	if err := repo.CancelCode(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM zalo_recipients WHERE user_id = $1`, a); n != 1 {
+		t.Errorf("a has %d links after CancelCode, want 1", n)
+	}
+	if err := repo.CancelCode(ctx, b); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, pool, `SELECT count(*) FROM zalo_link_codes WHERE user_id = $1`, b); n != 0 {
+		t.Errorf("b still has %d codes after CancelCode", n)
+	}
 	// unlink removes the link and the waiting code
 	if err := repo.Unlink(ctx, a); err != nil {
 		t.Fatal(err)

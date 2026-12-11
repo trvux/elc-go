@@ -130,6 +130,13 @@ func (r *PostgresZaloLinkRepository) GetLink(ctx context.Context, userID string)
 	return true, *name, nil
 }
 
+func (r *PostgresZaloLinkRepository) CancelCode(ctx context.Context, userID string) error {
+	if _, err := r.pool.Exec(ctx, `DELETE FROM zalo_link_codes WHERE user_id = $1 AND used_at IS NULL`, userID); err != nil {
+		return fmt.Errorf("zalo link repository cancel code: %w", err)
+	}
+	return nil
+}
+
 func (r *PostgresZaloLinkRepository) Unlink(ctx context.Context, userID string) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

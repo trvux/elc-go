@@ -53,6 +53,9 @@ type ZaloLinkRepository interface {
 	Link(ctx context.Context, codeHash, chatID, displayName string, now time.Time) (ZaloLinkResult, error)
 	// GetLink reports whether the user has a linked chat, and the name Zalo showed for it.
 	GetLink(ctx context.Context, userID string) (linked bool, displayName string, err error)
+	// CancelCode drops the user's codes that are still waiting. The link and spent codes stay
+	// (a spent code is how a repeated delivery of the same message is told apart).
+	CancelCode(ctx context.Context, userID string) error
 	// Unlink removes the user's link and any code still waiting.
 	Unlink(ctx context.Context, userID string) error
 }
