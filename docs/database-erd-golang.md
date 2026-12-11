@@ -1,6 +1,6 @@
 # Sơ đồ ERD và Quan hệ Database trong backend Golang (elc-go)
 
-Tài liệu thiết kế sơ đồ quan hệ thực thể (ERD) và danh sách khóa ngoại của toàn bộ 29 module đang hoạt động trong backend Golang (`elc-go`).
+Tài liệu thiết kế sơ đồ quan hệ thực thể (ERD) và danh sách khóa ngoại của các module trong backend Golang (`elc-go`). Mục 3 **sinh từ database dựng bằng migration** (`scripts/gen-erd-fk.sh`), không viết tay; mục 1 và 2 là bản rút gọn dễ đọc, khi lệch thì mục 3 đúng. Bảng không có khoá ngoại (vd. `urls`, `users`, `sessions`, `faqs`, `branches`, `pages`) không xuất hiện ở sơ đồ.
 
 ## 1. Sơ đồ ERD (Entity Relationship Diagram - Golang Core)
 
@@ -27,7 +27,6 @@ erDiagram
 
 
     CATEGORIES ||--o{ SERVICES : "category_id"
-    SERVICE_GROUPS ||--o{ SERVICES : "group_id"
 
     PROJECT_TYPE ||--o{ PROJECTS : "project_type_id"
     PROJECT_TYPE ||--o{ PROJECT_TYPE_CATEGORY : "project_type_id"
@@ -38,9 +37,15 @@ erDiagram
     SERVICES ||--o{ PROJECT_SERVICE : "service_id"
 
     CATEGORIES ||--o{ NEWS : "category_id"
-    AUTHORS ||--o{ NEWS : "author_id"
 
     PRODUCTS ||--o{ REVIEWS : "product_id"
+    PRODUCTS ||--o{ PRODUCT_REVISIONS : "product_id"
+    PRODUCTS ||--o{ PRODUCT_REJECTIONS : "product_id"
+    PRODUCT_REVISIONS ||--o{ PRODUCT_REJECTIONS : "revision_id"
+    INQUIRIES ||--o{ INQUIRY_NOTIFICATIONS : "inquiry_id"
+    PRODUCTS ||--o{ INQUIRIES : "product_id"
+    SERVICES ||--o{ INQUIRIES : "service_id"
+    PROJECTS ||--o{ INQUIRIES : "project_id"
     PRODUCTS ||--o{ RECENTLY_VIEWED_ITEMS : "product_id"
 ```
 
@@ -69,17 +74,14 @@ erDiagram
    - Lưu giá trị thuộc tính cho từng sản phẩm theo các kiểu dữ liệu (`value_text`, `value_number`, `value_boolean`).
 
 ### Module Dịch vụ & Dự án (`internal/service`, `internal/project`, `internal/project-type`)
-1. **`service_groups` -> `services` (1 - N)**
-   - Phân nhóm dịch vụ lắp đặt, bảo trì, sửa chữa.
+1. **`services`** thuộc một danh mục (`category_id`); nhóm dịch vụ (`service_groups`) đã bỏ, dịch vụ chia theo cột `line`.
 2. **`project_type` -> `projects` (1 - N)**
    - Phân loại công trình / dự án thi công.
 3. **`project_category`, `project_service` (N - N Join Tables)**
    - Liên kết dự án với danh mục sản phẩm liên quan và các dịch vụ đã triển khai.
 
-### Module Tin tức & Tác giả (`internal/news`, `internal/author`)
-1. **`authors` -> `news` (1 - N)**
-   - Thông tin tác giả bài viết (Avatar, Bio, Meta SEO).
-2. **`categories` -> `news` (1 - N)**
+### Module Tin tức (`internal/news`)
+1. **`categories` -> `news` (1 - N)**
    - Danh mục phân loại bài viết.
 
 ### Module Tương tác & Khách hàng (`internal/review`, `internal/recently-viewed`, `internal/inquiry`)
@@ -87,8 +89,8 @@ erDiagram
    - Lưu trữ đánh giá, số sao rating và nhận xét sản phẩm.
 2. **`products` -> `recently_viewed_items` (1 - N)**
    - Quản lý lịch sử xem sản phẩm của người dùng.
-3. **`inquiries`**
-   - Quản lý yêu cầu tư vấn, báo giá, liên hệ từ khách hàng.
+3. **`inquiries` -> `inquiry_notifications` (1 - N)**
+   - Yêu cầu tư vấn, báo giá, liên hệ từ khách (có thể gắn sản phẩm, dịch vụ hoặc dự án); hàng đợi báo nhân viên nằm ở `inquiry_notifications`.
 
 ### Module Hệ thống & SEO (`internal/redirect`, `internal/branch`, `internal/contact`)
 1. **`urls`**
@@ -98,30 +100,57 @@ erDiagram
 
 ---
 
-## 3. Bảng tổng hợp quan hệ khóa ngoại (Foreign Keys Table)
+## 3. Bảng tổng hợp quan hệ khóa ngoại (sinh từ database)
 
-| Bảng nguồn | Khóa ngoại | Bảng đích | Hành vi xóa | Mô tả quan hệ |
-| :--- | :--- | :--- | :--- | :--- |
-| categories | group_id | group_categories(id) | SET NULL | Danh mục thuộc Nhóm danh mục |
-| product_lines | brand_id | brands(id) | CASCADE | Dòng sản phẩm thuộc Thương hiệu |
-| product_lines | category_id | categories(id) | SET NULL | Dòng sản phẩm giới hạn theo Danh mục |
-| products | category_id | categories(id) | RESTRICT | Sản phẩm thuộc Danh mục |
-| products | brand_id | brands(id) | RESTRICT | Sản phẩm thuộc Thương hiệu |
-| products | product_line_id | product_lines(id) | SET NULL | Sản phẩm thuộc Dòng sản phẩm |
-| products | default_variant_id | product_variants(id) | SET NULL | Biến thể mặc định của sản phẩm |
-| product_variants | product_id | products(id) | CASCADE | Biến thể thuộc Sản phẩm |
-| product_options | product_id | products(id) | CASCADE | Tùy chọn thuộc Sản phẩm |
-| product_option_values | option_id | product_options(id) | CASCADE | Giá trị thuộc Tùy chọn |
-| product_variant_option_values | variant_id | product_variants(id) | CASCADE | Bảng nối Biến thể - Giá trị tùy chọn |
-| product_variant_option_values | option_value_id | product_option_values(id) | CASCADE | Bảng nối Biến thể - Giá trị tùy chọn |
-| product_variant_components | parent_variant_id | product_variants(id) | CASCADE | Bộ sản phẩm - Biến thể cha |
-| product_variant_components | component_variant_id | product_variants(id) | CASCADE | Bộ sản phẩm - Biến thể thành phần |
-| category_attribute_definitions | category_id | categories(id) | CASCADE | Bảng nối Danh mục - Thuộc tính |
-| category_attribute_definitions | attribute_definition_id | attribute_definitions(id) | CASCADE | Bảng nối Danh mục - Thuộc tính |
-| product_attribute_values | product_id | products(id) | CASCADE | Giá trị thuộc tính của Sản phẩm |
-| product_attribute_values | attribute_definition_id | attribute_definitions(id) | CASCADE | Định nghĩa thuộc tính áp dụng |
-| services | category_id | categories(id) | SET NULL | Dịch vụ thuộc Danh mục |
-| services | group_id | service_groups(id) | SET NULL | Dịch vụ thuộc Nhóm dịch vụ |
-| projects | project_type_id | project_type(id) | SET NULL | Dự án thuộc Loại dự án |
-| news | category_id | categories(id) | SET NULL | Tin tức thuộc Danh mục |
-| news | author_id | authors(id) | SET NULL | Tin tức thuộc Tác giả |
+Sinh bằng `scripts/gen-erd-fk.sh` trên database dựng từ migration (`make migrate-up-all`); chạy lại khi schema đổi.
+
+| Bảng nguồn | Khóa ngoại | Bảng đích | Khi xóa dòng đích |
+| :--- | :--- | :--- | :--- |
+| categories | group_id | group_categories(id) | SET NULL |
+| category_attribute_definitions | attribute_definition_id | attribute_definitions(id) | CASCADE |
+| category_attribute_definitions | category_id | categories(id) | CASCADE |
+| inquiries | product_id | products(id) | SET NULL |
+| inquiries | project_id | projects(id) | SET NULL |
+| inquiries | service_id | services(id) | SET NULL |
+| inquiry_notifications | inquiry_id | inquiries(id) | CASCADE |
+| news | category_id | categories(id) | SET NULL |
+| product_attribute_values | attribute_definition_id | attribute_definitions(id) | CASCADE |
+| product_attribute_values | product_id | products(id) | CASCADE |
+| product_lines | brand_id | brands(id) | CASCADE |
+| product_lines | category_id | categories(id) | SET NULL |
+| product_option_values | option_id | product_options(id) | CASCADE |
+| product_options | product_id | products(id) | CASCADE |
+| product_rejections | product_id | products(id) | CASCADE |
+| product_rejections | revision_id | product_revisions(id) | CASCADE |
+| product_revisions | product_id | products(id) | CASCADE |
+| product_variant_components | component_variant_id | product_variants(id) | CASCADE |
+| product_variant_components | parent_variant_id | product_variants(id) | CASCADE |
+| product_variant_option_values | option_value_id | product_option_values(id) | CASCADE |
+| product_variant_option_values | variant_id | product_variants(id) | CASCADE |
+| product_variants | product_id | products(id) | CASCADE |
+| products | brand_id | brands(id) | SET NULL |
+| products | category_id | categories(id) | RESTRICT |
+| products | default_variant_id | product_variants(id) | SET NULL |
+| products | product_line_id | product_lines(id) | SET NULL |
+| project_category | category_id | categories(id) | CASCADE |
+| project_category | project_id | projects(id) | CASCADE |
+| project_service | project_id | projects(id) | CASCADE |
+| project_service | service_id | services(id) | CASCADE |
+| project_type_category | category_id | categories(id) | CASCADE |
+| project_type_category | project_type_id | project_type(id) | CASCADE |
+| projects | project_type_id | project_type(id) | SET NULL |
+| recently_viewed_items | product_id | products(id) | CASCADE |
+| redirect_drafts | restored_from | redirect_versions(id) | NO ACTION |
+| redirect_history | version_id | redirect_versions(id) | NO ACTION |
+| redirect_versions | restored_from | redirect_versions(id) | NO ACTION |
+| reviews | news_id | news(id) | CASCADE |
+| reviews | product_id | products(id) | CASCADE |
+| reviews | project_id | projects(id) | CASCADE |
+| reviews | service_id | services(id) | CASCADE |
+| service_categories | category_id | categories(id) | CASCADE |
+| service_categories | service_id | services(id) | CASCADE |
+| sessions | user_id | users(id) | NO ACTION |
+| verification_tokens | invited_by | users(id) | NO ACTION |
+| verification_tokens | user_id | users(id) | NO ACTION |
+| zalo_link_codes | user_id | users(id) | CASCADE |
+| zalo_recipients | user_id | users(id) | CASCADE |
