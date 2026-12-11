@@ -1,4 +1,4 @@
-include .env
+-include .env
 
 # golang-migrate tracks applied versions in a single `schema_migrations`
 # table by default — shared across the whole database. Since every module
