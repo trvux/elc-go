@@ -51,6 +51,25 @@ var retryWaits = []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute,
 
 var vietnam = time.FixedZone("ICT", 7*60*60) // the image may carry no tzdata
 
+// The form stores codes (elc-temp modules/inquiry/domain/qualify-options.ts). A code not listed
+// here is shown as it is.
+var (
+	urgentLabels = map[string]string{
+		"gap-1-2-gio":      "trong 1-2 giờ",
+		"gap-1-2-ngay":     "trong 1-2 ngày",
+		"hom-nay-ngay-mai": "trong hôm nay hoặc ngày mai",
+	}
+	timingLabels  = map[string]string{"trong-tuan": "Trong tuần này", "tham-khao": "Chỉ tham khảo"}
+	contactLabels = map[string]string{"goi-dien": "Gọi điện thoại", "zalo": "Nhắn tin Zalo"}
+)
+
+func label(labels map[string]string, code string) string {
+	if l, ok := labels[code]; ok {
+		return l
+	}
+	return code
+}
+
 // InquiryNotifier tells staff about the leads waiting in the queue.
 type InquiryNotifier struct {
 	store   domain.NotificationStore
@@ -245,6 +264,8 @@ func (n *InquiryNotifier) text(item *domain.Notification) string {
 	}
 
 	b.WriteString("Khách mới cần gọi lại\n")
+	urgency := answer("urgency")
+	line("GẤP", urgentLabels[urgency]) // first, so it shows in the chat preview
 	line("Tên", item.Name)
 	line("SĐT", item.Phone)
 	line("Email", deref(item.Email))
@@ -256,9 +277,9 @@ func (n *InquiryNotifier) text(item *domain.Notification) string {
 	}
 	line("Quan tâm", interest)
 	line("Khu vực", answer("khuVuc"))
-	line("Muốn liên hệ qua", answer("contactPreference"))
-	if answer("urgency") == "hom-nay-ngay-mai" {
-		b.WriteString("Cần gấp: hôm nay hoặc ngày mai\n")
+	line("Muốn liên hệ qua", label(contactLabels, answer("contactPreference")))
+	if urgentLabels[urgency] == "" {
+		line("Thời gian", label(timingLabels, urgency))
 	}
 	line("Lời nhắn", cut(deref(item.Message), maxMessage))
 	if brief := answer("brief"); brief != "" {
