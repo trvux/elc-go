@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/trvux/elc-go/internal/platform/mailhtml"
 )
 
 type fakeQueue struct {
@@ -67,7 +68,7 @@ type fakeMail struct {
 	got    []string
 }
 
-func (m *fakeMail) SendText(_ context.Context, to, _, body string) error {
+func (m *fakeMail) SendRich(_ context.Context, to, _, body, _ string) error {
 	if m.broken {
 		return errors.New("smtp down")
 	}
@@ -443,5 +444,29 @@ func TestInquiryNotifier_UndeliveredDigestKeepsTheLeads(t *testing.T) {
 	n.RunOnce(context.Background())
 	if q.sent != 7 || len(mail.got) != 1 || !strings.Contains(mail.got[0], "Khách 7.") {
 		t.Fatalf("sent=%d mail=%v", q.sent, mail.got)
+	}
+}
+
+func TestInquiryNotifier_MailHasRowsLinksAndAnUrgentBox(t *testing.T) {
+	n, _ := rig(created, &fakeChat{}, &fakeMail{})
+	item := notice()
+	item.QualifyData = json.RawMessage(`{"urgency":"gap-1-2-gio","brief":"<b>50 m²</b>"}`)
+	mail := n.note(item).Mail
+	plain, page := mailhtml.Render(mail)
+
+	for _, want := range []string{`href="tel:0900000000"`, "Anh Ba", "Máy lạnh Daikin 1HP", "trong 1-2 giờ", `href="https://elc.test/admin/inquiries"`, "&lt;b&gt;50 m²&lt;/b&gt;"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("HTML missing %q", want)
+		}
+	}
+	if strings.Contains(page, "<b>50") {
+		t.Errorf("customer text was not escaped")
+	}
+	if !strings.Contains(plain, "SĐT: 0900000000") {
+		t.Errorf("plain part wrong:\n%s", plain)
+	}
+	// The chat text is unchanged by the mail: it still starts the urgency line first.
+	if !strings.HasPrefix(n.note(item).Text, "Khách mới cần gọi lại\nGẤP: trong 1-2 giờ\n") {
+		t.Errorf("chat text changed:\n%s", n.note(item).Text)
 	}
 }
