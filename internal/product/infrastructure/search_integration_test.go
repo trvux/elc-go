@@ -1,7 +1,6 @@
-//go:build searchit
+//go:build integration
 
-// Its own tag: the older `integration` tests of this package no longer compile.
-// Run: DATABASE_URL=... go test -tags searchit ./internal/product/infrastructure/
+// Run: DATABASE_URL=... go test -tags integration ./internal/product/infrastructure/
 package infrastructure
 
 import (

@@ -86,7 +86,7 @@ func TestPostgresProductRepository_Revisions(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Someone edits the product after it was read: apply must refuse.
-	if _, err := pool.Exec(ctx, "UPDATE products SET updated_at = now() WHERE id = $1", id); err != nil {
+	if _, err := pool.Exec(ctx, "UPDATE products SET order_index = order_index WHERE id = $1", id); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.ApplyRevision(ctx, live.Product, nil, nil, nil, again.ID, again.Version, readAt, &staff); err == nil {

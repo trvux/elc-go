@@ -10,10 +10,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 : "${DATABASE_URL:?cần DATABASE_URL của một database trống}"
-case "$DATABASE_URL" in
-  *@localhost:*/*_test | *@127.0.0.1:*/*_test) ;;
-  *) echo "DATABASE_URL phải là localhost và tên database kết thúc _test" >&2; exit 1 ;;
-esac
+# Neo hai đầu, một "@", không "?": tham số trên URL có thể đổi host hay database.
+safe_url='^postgres(ql)?://[^@/?]+@(localhost|127\.0\.0\.1):[0-9]+/[A-Za-z0-9_]+_test$'
+if ! [[ $DATABASE_URL =~ $safe_url ]]; then
+  echo "DATABASE_URL phải là localhost, tên database kết thúc _test, không tham số" >&2
+  exit 1
+fi
 
 # Migration chia theo module và có khóa ngoại chéo module, nên không có thứ tự
 # chữ cái nào chạy được trên DB trống (production có sẵn bảng từ Supabase).
@@ -25,6 +27,12 @@ up() {
   out=$(migrate -path "internal/$mod/migrations" -database "$url" up 2>&1) && return 0
   last_error="[$mod] $out"
   version=$(migrate -path "internal/$mod/migrations" -database "$url" version 2>&1 | awk '{print $1}')
+  # Không phải số (kể cả "error: ...") thì dừng hẳn: lỗi số học trong bash sẽ
+  # bỏ cả vòng lặp bên ngoài mà set -e không chặn.
+  if ! [[ $version =~ ^[0-9]+$ ]]; then
+    echo "$last_error" >&2
+    exit 1
+  fi
   version=$((10#$version - 1))
   [ "$version" -gt 0 ] || version=-1
   migrate -path "internal/$mod/migrations" -database "$url" force -- "$version" >/dev/null 2>&1
@@ -49,9 +57,20 @@ for pass in $(seq 1 20); do
 done
 echo "migration xong sau $pass vòng"
 
+psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f scripts/testdata/legacy-triggers.sql
 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f scripts/testdata/seed.sql
 
 # Database dùng một lần nên bật luôn các test xóa dữ liệu.
 export ZALO_TEST_DESTRUCTIVE=1 ALIAS_TEST_DESTRUCTIVE=1
 # -p 1: các package dùng chung một database.
-go test -tags=integration -count=1 -p 1 "$@" ./...
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+go test -tags=integration -count=1 -p 1 -v "$@" ./... 2>&1 | tee "$log" |
+  awk '!/^(=== |[ ]*--- PASS|PASS$)/'
+
+# Skip là xanh giả (thiếu seed thì test tự bỏ qua). Chỉ cho phép test gửi mail thật.
+skipped=$(grep -E -- '--- SKIP' "$log" | grep -v 'TestSMTPEmailSender_SendText_RealServer' || true)
+if [ -n "$skipped" ]; then
+  printf 'test bị skip ngoài dự kiến:\n%s\n' "$skipped" >&2
+  exit 1
+fi
