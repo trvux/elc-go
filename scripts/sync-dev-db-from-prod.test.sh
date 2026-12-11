@@ -69,14 +69,26 @@ check "a failed load leaves dev's rows as they were" "$(is "$(on "$DEV_DB" "SELE
 check "the failure names the table" "$(grep -q 't_common' "$WORK/out.txt" && echo ok || echo 'table not named')"
 check "it does not claim to be done" "$(grep -qi 'done' "$WORK/out.txt" && echo 'printed done' || echo ok)"
 
-# 3. a dev-only table that points at a shared one stops the run instead of being emptied
+# 3. a dev-only table that points at a shared one (directly or through another dev-only table)
+#    stops the run before anything changes, naming the tables with their row counts
 on "$PROD_DB" "ALTER TABLE t_common DROP COLUMN extra" >/dev/null
-on "$DEV_DB" "CREATE TABLE dev_ref (id int, common_id int REFERENCES t_common(id));
-  INSERT INTO dev_ref VALUES (1, 1);" >/dev/null
+on "$DEV_DB" "CREATE TABLE dev_ref (id serial PRIMARY KEY, common_id int REFERENCES t_common(id));
+  CREATE TABLE dev_ref_child (id int, ref_id int REFERENCES dev_ref(id));
+  INSERT INTO dev_ref (common_id) VALUES (1); INSERT INTO dev_ref_child VALUES (1, 1);" >/dev/null
 run_sync; code=$?
-check "a dev-only table with a foreign key stops the run" "$([ "$code" -ne 0 ] && echo ok || echo 'exit 0')"
-check "and its rows are still there" "$(is "$(on "$DEV_DB" "SELECT count(*) FROM dev_ref")" 1)"
-check "the output names that table" "$(grep -q 'dev_ref' "$WORK/out.txt" && echo ok || echo 'dev_ref not named')"
+check "a dependent dev-only table stops the run" "$([ "$code" -ne 0 ] && echo ok || echo 'exit 0')"
+check "its rows are still there" "$(is "$(on "$DEV_DB" "SELECT count(*) FROM dev_ref")" 1)"
+check "shared rows were not replaced either" "$(is "$(on "$DEV_DB" "SELECT string_agg(v, ',') FROM t_common")" stale)"
+check "the output names both dependents with their row counts" "$(grep -q 'dev_ref(1 rows)' "$WORK/out.txt" && grep -q 'dev_ref_child(1 rows)' "$WORK/out.txt" && echo ok || echo 'not named')"
+check "the output tells how to proceed" "$(grep -q 'SYNC_EMPTY_DEPENDENTS=1' "$WORK/out.txt" && echo ok || echo 'no hint')"
+
+# 4. with SYNC_EMPTY_DEPENDENTS=1 exactly those tables are emptied; unrelated dev-only tables stay
+SYNC_EMPTY_DEPENDENTS=1 run_sync; code=$?
+check "with the flag the sync succeeds" "$(is "$code" 0)"
+check "shared table has prod's rows" "$(is "$(on "$DEV_DB" "SELECT string_agg(v, ',' ORDER BY id) FROM t_common")" "prod-1,prod-2")"
+check "the dependents were emptied" "$(is "$(on "$DEV_DB" "SELECT (SELECT count(*) FROM dev_ref) + (SELECT count(*) FROM dev_ref_child)")" 0)"
+check "the emptying was announced" "$(grep -q 'EMPTIED' "$WORK/out.txt" && echo ok || echo 'not announced')"
+check "an unrelated dev-only table still keeps its rows" "$(is "$(on "$DEV_DB" "SELECT note FROM dev_only")" keep)"
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

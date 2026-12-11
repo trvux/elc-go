@@ -13,8 +13,10 @@
 #
 # Safe on failure (elc-go#92): the dump is finished and checked BEFORE dev is touched, and the
 # truncate + load run in ONE transaction. A load that fails rolls back, dev keeps the data it had,
-# the exit status is not 0 and the error names the table. TRUNCATE has no CASCADE: a dev-only table
-# that points at a shared table stops the run instead of being emptied.
+# the exit status is not 0 and the error names the table. TRUNCATE has no CASCADE, and a dev-only
+# table that points at a shared table (directly or through another) cannot keep its rows once the
+# shared table is replaced: by default the run STOPS before touching anything and names those tables
+# with their row counts; SYNC_EMPTY_DEPENDENTS=1 empties exactly those tables, announced first.
 #
 # Requires passwordless SSH to the production VPS (`ssh root@103.179.189.179` must just work).
 # Tests point the script at throwaway databases through PROD_RUN, DEV_RUN, DB_USER, PROD_DB_NAME,
@@ -66,12 +68,42 @@ say "$(wc -l <"$WORK/common.tables" | tr -d ' ') shared tables will be replaced.
 say "$(wc -l <"$WORK/prod_only.tables" | tr -d ' ') tables exist only in production and are SKIPPED: $(tr '\n' ' ' <"$WORK/prod_only.tables")"
 say "$(wc -l <"$WORK/dev_only.tables" | tr -d ' ') tables exist only in dev and are LEFT AS THEY ARE: $(tr '\n' ' ' <"$WORK/dev_only.tables")"
 
+# Dev-only tables that point (directly or through each other) at a shared table: replacing the
+# shared rows would leave them dangling, so they either stop the run or are emptied on purpose.
+REG_LIST=""
+while IFS= read -r t; do REG_LIST="${REG_LIST:+$REG_LIST,}'public.$t'"; done <"$WORK/common.tables"
+printf '%s\n' "WITH RECURSIVE dep(rel) AS (
+    SELECT conrelid FROM pg_constraint WHERE contype = 'f' AND confrelid = ANY (ARRAY[$REG_LIST]::regclass[])
+  UNION
+    SELECT c.conrelid FROM pg_constraint c JOIN dep ON c.confrelid = dep.rel WHERE c.contype = 'f'
+) SELECT DISTINCT rel::regclass::text FROM dep;" |
+  $DEV_RUN psql -U "$DB_USER" -d "$DEV_DB_NAME" -tA >"$WORK/dep.raw" ||
+  fail "could not read dev's foreign keys; dev was not touched"
+# regclass text has no schema prefix for public tables; keep only the dev-only ones
+sort -u "$WORK/dep.raw" >"$WORK/dep.all"
+comm -12 "$WORK/dep.all" "$WORK/dev_only.tables" >"$WORK/dependents.tables"
+if [ -s "$WORK/dependents.tables" ]; then
+  DEP_INFO=""
+  while IFS= read -r t; do
+    n=$(printf 'SELECT count(*) FROM public.%s;\n' "$t" | $DEV_RUN psql -U "$DB_USER" -d "$DEV_DB_NAME" -tA) ||
+      fail "could not count rows of $t; dev was not touched"
+    DEP_INFO="$DEP_INFO $t($n rows)"
+  done <"$WORK/dependents.tables"
+  if [ "${SYNC_EMPTY_DEPENDENTS:-0}" != 1 ]; then
+    fail "dev-only tables point at shared tables, so their rows cannot survive the replacement:$DEP_INFO. Nothing was changed. Re-run with SYNC_EMPTY_DEPENDENTS=1 to empty exactly those tables."
+  fi
+  say "SYNC_EMPTY_DEPENDENTS=1: these dev-only tables will be EMPTIED too:$DEP_INFO"
+fi
+
 T_ARGS=""
 TRUNCATE_LIST=""
 while IFS= read -r t; do
   T_ARGS="$T_ARGS -t public.$t"
   TRUNCATE_LIST="${TRUNCATE_LIST:+$TRUNCATE_LIST, }public.$t"
 done <"$WORK/common.tables"
+while IFS= read -r t; do
+  [ -n "$t" ] && TRUNCATE_LIST="$TRUNCATE_LIST, public.$t"
+done <"$WORK/dependents.tables"
 
 say "dumping production data of the shared tables (read-only; --disable-triggers keeps FK order from mattering)..."
 # shellcheck disable=SC2086 # T_ARGS is a list of plain -t options
