@@ -22,6 +22,7 @@ type ZaloLinks interface {
 	NewCode(ctx context.Context, userID string) (string, time.Time, error)
 	Poll(ctx context.Context, userID string) (bool, error)
 	Status(ctx context.Context, userID string) (bool, string, error)
+	CancelCode(ctx context.Context, userID string) error
 	Unlink(ctx context.Context, userID string) error
 }
 
@@ -69,6 +70,7 @@ func RegisterZaloRoutes(r chi.Router, h *ZaloHandler, verifier httpserver.TokenV
 		r.Use(httpserver.RequirePermission(domain.CanReceiveLeadNotices))
 		r.Use(h.requireConfigured)
 		r.Post("/link", h.CreateCode)
+		r.Delete("/link", h.CancelCode)
 		r.Post("/link/check", h.Check)
 		r.Get("/me", h.Me)
 		r.Delete("/me", h.Unlink)
@@ -146,6 +148,17 @@ func (h *ZaloHandler) Me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpserver.WriteJSON(w, http.StatusOK, zaloMeResponse{Linked: linked, DisplayName: name})
+}
+
+// CancelCode drops only the caller's waiting code, so a stale Cancel button cannot remove a real
+// link (#82). Removing the link is Unlink's job.
+func (h *ZaloHandler) CancelCode(w http.ResponseWriter, r *http.Request) {
+	uid, _ := httpserver.UserIDFromContext(r.Context())
+	if err := h.svc.CancelCode(r.Context(), uid); err != nil {
+		httpserver.WriteError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *ZaloHandler) Unlink(w http.ResponseWriter, r *http.Request) {

@@ -212,6 +212,17 @@ func (r *fakeZaloRepo) GetLink(ctx context.Context, userID string) (bool, string
 	return ok, r.names[userID], nil
 }
 
+func (r *fakeZaloRepo) CancelCode(_ context.Context, userID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for h, c := range r.codes {
+		if c.userID == userID {
+			delete(r.codes, h)
+		}
+	}
+	return nil
+}
+
 func (r *fakeZaloRepo) Unlink(_ context.Context, userID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -580,6 +591,25 @@ func TestStatusAndUnlink(t *testing.T) {
 	}
 	if linked, _, _ := rig.svc.Status(ctx, "u1"); linked {
 		t.Error("still linked after unlink")
+	}
+}
+
+func TestCancelCodeKeepsTheLinkAndSpoilsTheWaitingCode(t *testing.T) {
+	rig := newZaloRig(t)
+	ctx := context.Background()
+	rig.say("chat-1", rig.code(t, "u1"))
+	rig.poll(t, "u1")
+	waiting := rig.code(t, "u1") // a new code while already linked
+	if err := rig.svc.CancelCode(ctx, "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if linked, _, _ := rig.svc.Status(ctx, "u1"); !linked {
+		t.Error("the real link was dropped")
+	}
+	rig.say("chat-2", waiting)
+	rig.poll(t, "u1")
+	if _, name, _ := rig.svc.Status(ctx, "u1"); name != "Người chat-1" {
+		t.Errorf("the cancelled code still linked a new chat: %q", name)
 	}
 }
 

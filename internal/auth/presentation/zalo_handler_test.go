@@ -64,6 +64,10 @@ func (f *fakeLinks) Status(_ context.Context, uid string) (bool, string, error) 
 	f.rec("Status:" + uid)
 	return f.linked, f.name, nil
 }
+func (f *fakeLinks) CancelCode(_ context.Context, uid string) error {
+	f.rec("CancelCode:" + uid)
+	return f.unlinkErr
+}
 func (f *fakeLinks) Unlink(_ context.Context, uid string) error {
 	f.rec("Unlink:" + uid)
 	return f.unlinkErr
@@ -96,7 +100,7 @@ func decode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 }
 
 var allRoutes = [][2]string{
-	{"POST", "/admin/zalo/link"}, {"POST", "/admin/zalo/link/check"}, {"GET", "/admin/zalo/me"}, {"DELETE", "/admin/zalo/me"},
+	{"POST", "/admin/zalo/link"}, {"POST", "/admin/zalo/link/check"}, {"GET", "/admin/zalo/me"}, {"DELETE", "/admin/zalo/me"}, {"DELETE", "/admin/zalo/link"},
 }
 
 func TestAMemberCannotCreateACodeOrTouchAnyZaloRoute(t *testing.T) {
@@ -164,6 +168,18 @@ func TestAnAdminCannotUnlinkAnotherAdmin(t *testing.T) {
 	}
 	if n := len(f.got()); n != 1 {
 		t.Errorf("%d calls after probing other paths", n)
+	}
+}
+
+// #82: the Cancel button must only drop the waiting code, never the real link.
+func TestCancelCodeOnlyAsksToDropTheWaitingCodeOfTheCaller(t *testing.T) {
+	f := &fakeLinks{}
+	h := newRouter(NewZaloHandler(f, ""))
+	if rec := do(t, h, "DELETE", "/admin/zalo/link?id=u-victim", "admin", `{"user_id":"u-victim"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("got %d", rec.Code)
+	}
+	if got := f.got(); len(got) != 1 || got[0] != "CancelCode:u-admin" {
+		t.Fatalf("calls %v, want only CancelCode:u-admin (never Unlink)", got)
 	}
 }
 
