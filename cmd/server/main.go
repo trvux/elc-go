@@ -66,8 +66,6 @@ import (
 	reviewpresentation "github.com/trvux/elc-go/internal/review/presentation"
 	serviceinfra "github.com/trvux/elc-go/internal/service/infrastructure"
 	servicepresentation "github.com/trvux/elc-go/internal/service/presentation"
-	slugregistryinfra "github.com/trvux/elc-go/internal/slug-registry/infrastructure"
-	slugregistrypresentation "github.com/trvux/elc-go/internal/slug-registry/presentation"
 	uploaddomain "github.com/trvux/elc-go/internal/upload/domain"
 	uploadinfra "github.com/trvux/elc-go/internal/upload/infrastructure"
 	uploadpresentation "github.com/trvux/elc-go/internal/upload/presentation"
@@ -368,10 +366,6 @@ func main() {
 	newsRepo := newsinfra.NewPostgresNewsRepository(pool)
 	newsHandler := newspresentation.NewNewsHandler(newsRepo)
 	newspresentation.RegisterRoutes(router, newsHandler, tokenIssuer)
-
-	slugRegistryRepo := slugregistryinfra.NewPostgresSlugRegistryRepository(pool)
-	slugRegistryHandler := slugregistrypresentation.NewSlugRegistryHandler(slugRegistryRepo)
-	slugregistrypresentation.RegisterRoutes(router, slugRegistryHandler)
 
 	uploadHandler := uploadpresentation.NewUploadHandler(uploader, uploadinfra.NewImageCropper())
 	uploadpresentation.RegisterRoutes(router, uploadHandler, tokenIssuer)

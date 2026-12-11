@@ -24,7 +24,7 @@ fi
 up() {
   local mod=$1 url="${DATABASE_URL}?sslmode=disable&x-migrations-table=schema_migrations_${1//-/_}"
   local out version
-  out=$(migrate -path "internal/$mod/migrations" -database "$url" up 2>&1) && return 0
+  out=$(migrate -path "internal/$mod/migrations" -database "$url" "${@:2}" 2>&1) && return 0
   last_error="[$mod] $out"
   version=$(migrate -path "internal/$mod/migrations" -database "$url" version 2>&1 | awk '{print $1}')
   # Không phải số (kể cả "error: ...") thì dừng hẳn: lỗi số học trong bash sẽ
@@ -46,7 +46,12 @@ for dir in internal/*/migrations; do pending+=("$(basename "$(dirname "$dir")")"
 last_error=""
 for pass in $(seq 1 20); do
   failed=()
-  for mod in "${pending[@]}"; do up "$mod" || failed+=("$mod"); done
+  for mod in "${pending[@]}"; do
+    # redirect/000011 xoá slug_registry, mà hp-page/000001 và service/000009 còn
+    # đọc bảng này: giữ redirect ở 10 cho tới khi mọi module xong.
+    if [ "$mod" = redirect ]; then step=(goto 10); else step=(up); fi
+    up "$mod" "${step[@]}" || failed+=("$mod")
+  done
   [ ${#failed[@]} -eq 0 ] && break
   if [ "$pass" -eq 20 ]; then
     echo "migration không xong: ${failed[*]}" >&2
@@ -55,6 +60,7 @@ for pass in $(seq 1 20); do
   fi
   pending=("${failed[@]}")
 done
+up redirect up || { echo "$last_error" >&2; exit 1; }
 echo "migration xong sau $pass vòng"
 
 psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f scripts/testdata/legacy-triggers.sql

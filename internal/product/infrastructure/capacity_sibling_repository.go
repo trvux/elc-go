@@ -30,8 +30,8 @@ func capacityFamilyKey(mpn string) string {
 // domain.CapacitySibling's doc comments. Called from GetByID/GetBySlug
 // (single-product reads only, same set attachAttributeValuesToProducts
 // already covers) — GetByID is what the public detail page actually uses in
-// practice, reached via elc-tem's slug_registry → entityId → GetByID
-// lookup, not GetBySlug's own route. No-op if p has no variant_mpns to key
+// practice, reached via elc-temp's `urls` lookup → entityId → GetByID
+// (slug_registry is gone since routing 1.9), not GetBySlug's own route. No-op if p has no variant_mpns to key
 // off of. Leaves p.CapacitySiblings nil when the match set is just p itself
 // (no real siblings), same "don't render a length-1 selector" convention
 // the frontend already applies to the variant option switcher.
