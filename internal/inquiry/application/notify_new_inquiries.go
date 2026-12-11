@@ -264,6 +264,7 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 	room := maxText - len([]rune(tail)) - 40
 	mail := mailhtml.Message{
 		Kind:      "Tin gộp",
+		Reason:    "bạn là người nhận tin khách mới của ELC",
 		Preheader: fmt.Sprintf("%d khách mới nữa, gộp vì quá %d tin mỗi giờ.", len(items), capPerWindow),
 		Title:     fmt.Sprintf("%d khách mới nữa cần gọi lại", len(items)),
 		Notice: &mailhtml.Notice{Tone: mailhtml.ToneNeutral,
@@ -499,7 +500,9 @@ func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	plain, page := mailhtml.Render(text.Mail)
+	msg := text.Mail
+	msg.Recipient = to
+	plain, page := mailhtml.Render(msg)
 	if err := n.mail.SendRich(sendCtx, to, notifySubject, plain, page); err != nil {
 		return err
 	}
@@ -595,6 +598,7 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 	}
 	mail := mailhtml.Message{
 		Kind:      "Khách mới",
+		Reason:    "bạn là người nhận tin khách mới của ELC",
 		Preheader: strings.TrimSpace(item.Name + " " + item.Phone),
 		Title:     "Khách mới cần gọi lại",
 		Buttons:   []mailhtml.Button{{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"}},

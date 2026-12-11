@@ -56,6 +56,11 @@ type Button struct {
 	Secondary  bool
 }
 
+// Section is a tile with a short bold heading over a paragraph ("Nếu không phải bạn").
+type Section struct {
+	Heading, Body string
+}
+
 // Message is everything one mail says. Empty parts are left out.
 type Message struct {
 	Preheader  string // the grey preview line in the inbox list
@@ -67,7 +72,10 @@ type Message struct {
 	CodeHint   string   // the line above the code
 	Code       string   // a short code to type by hand, in its own tile
 	Tiles      [][]Field
-	Note       string // a line of small print under the body ("bỏ qua nếu không phải bạn")
+	Sections   []Section
+	Note       string // a line of small print under the body
+	Recipient  string // the address this copy goes to, named in the footer
+	Reason     string // why they get it: "bạn vừa yêu cầu đăng nhập"
 }
 
 // Light theme; the dark one is in darkCSS.
@@ -128,10 +136,17 @@ func renderText(m Message) string {
 	if m.Code != "" {
 		fmt.Fprintf(&b, "\n%s: %s\n", strings.TrimRight(strings.TrimSpace(m.CodeHint), ":."), m.Code)
 	}
+	for _, sec := range m.Sections {
+		fmt.Fprintf(&b, "\n%s\n%s\n", sec.Heading, sec.Body)
+	}
 	if m.Note != "" {
 		b.WriteString("\n" + m.Note + "\n")
 	}
-	b.WriteString("\n" + footerText + "\n")
+	b.WriteString("\n--\n")
+	if m.Recipient != "" && m.Reason != "" {
+		fmt.Fprintf(&b, "Mail này gửi tới %s vì %s.\n", m.Recipient, m.Reason)
+	}
+	b.WriteString(footerName + "\n" + footerAddress + "\n" + footerZalo + "\n" + siteURLHref + "\n")
 	return b.String()
 }
 
@@ -163,15 +178,17 @@ func safeHref(raw string) (string, bool) {
 	return safeURL(raw)
 }
 
-// The footer is the same in every mail. Only facts the site already publishes: the Zalo number is
-// elc-temp/v2/lib/site.ts (ZALO), the address of the company is left out until it is read from the
-// branches table rather than typed here.
+// The footer is the same in every mail, from what dienmayelc.com.vn already publishes: the legal
+// name in its footer, the head office on /thong-tin, the Zalo number in elc-temp/v2/lib/site.ts
+// (ZALO), the policy page /chinh-sach-thu-thap-va-xu-ly-du-lieu-ca-nhan. Change one, change it here.
 const (
-	footerName  = "ELC"
-	footerZalo  = "Zalo 0789 978 898"
-	footerSite  = "dienmayelc.com.vn"
-	footerText  = footerName + " · " + footerZalo + " · " + footerSite
-	siteURLHref = "https://dienmayelc.com.vn"
+	brandName     = "Điện máy ELC"
+	footerName    = "Công ty Cổ phần Giải pháp Công nghệ Thương mại Dịch vụ ELC"
+	footerAddress = "Trụ sở: 577/15/8 Vườn Lài, KP2, An Phú Đông, TP.HCM"
+	footerZalo    = "Zalo 0789 978 898"
+	zaloHref      = "https://zalo.me/0789978898"
+	siteURLHref   = "https://dienmayelc.com.vn"
+	policyHref    = "https://dienmayelc.com.vn/chinh-sach-thu-thap-va-xu-ly-du-lieu-ca-nhan"
 )
 
 const gap = `<div style="height:12px;line-height:12px;font-size:0;">&nbsp;</div>`
@@ -265,30 +282,43 @@ func RenderHTML(m Message) string {
 		}
 		b.WriteString(gap + tile(fieldRows(fields)))
 	}
+	for _, sec := range m.Sections {
+		b.WriteString(gap + tile(fmt.Sprintf(`<p class="tx" style="margin:0 0 4px;font-size:15px;line-height:24px;font-weight:500;color:%s;">%s</p><p class="mu" style="margin:0;font-size:15px;line-height:24px;color:%s;">%s</p>`, ink, esc(sec.Heading), muted, para(sec.Body))))
+	}
 	if m.Note != "" {
 		fmt.Fprintf(&b, `<p class="mu" style="margin:16px 12px 0;font-family:%s;font-size:13px;line-height:20px;color:%s;">%s</p>`, sans, muted, para(m.Note))
 	}
-	b.WriteString(footer())
+	b.WriteString(footer(m))
 	b.WriteString(`</td></tr></table></td></tr></table></body></html>`)
 	return b.String()
 }
 
-// header: the logo on a white plate at the left, what the mail is at the right. It sits on the
-// page, outside the tiles, so the first tile is the mail's own subject.
+// header: the logo on a white plate and the brand name at the left, what the mail is at the
+// right. It sits on the page, outside the tiles, so the first tile is the mail's own subject.
 func header(kind string) string {
 	right := ""
 	if kind != "" {
 		right = fmt.Sprintf(`<td align="right" valign="middle" class="mu" style="font-family:%s;font-size:13px;line-height:16px;color:%s;">%s</td>`, sans, muted, esc(kind))
 	}
 	return fmt.Sprintf(`<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px;"><tr>`+
-		`<td width="48" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:12px;padding:4px;"><img src="cid:%s" width="40" height="40" alt="ELC" style="display:block;width:40px;height:40px;border:0;"></td></tr></table></td>%s</tr></table>`, LogoCID, right)
+		`<td width="52" valign="middle"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="#ffffff" style="background:#ffffff;border-radius:12px;padding:4px;"><img src="cid:%s" width="40" height="40" alt="ELC" style="display:block;width:40px;height:40px;border:0;"></td></tr></table></td>`+
+		`<td valign="middle" class="tx" style="font-family:%s;font-size:16px;line-height:20px;font-weight:500;color:%s;">%s</td>%s</tr></table>`, LogoCID, sans, ink, brandName, right)
 }
 
-// footer: who sends it and how to reach them, small and muted, on the page under the last tile.
-func footer() string {
-	return fmt.Sprintf(`<div class="mu" style="margin:24px 12px 0;padding-top:16px;border-top:1px solid %s;font-family:%s;font-size:12px;line-height:20px;color:%s;">`+
-		`<span class="tx" style="color:%s;font-weight:500;">%s</span><br>%s · <a class="mu" href="%s" style="color:%s;text-decoration:underline;">%s</a></div>`,
-		line, sans, muted, ink, footerName, footerZalo, siteURLHref, muted, footerSite)
+// footer: why this copy exists and who it went to, how to reach ELC, the legal name and address.
+// Small and muted, on the page under the last tile.
+func footer(m Message) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, `<div class="mu ln" style="margin:24px 12px 0;padding-top:16px;border-top:1px solid %s;font-family:%s;font-size:12px;line-height:20px;color:%s;">`, line, sans, muted)
+	if m.Recipient != "" && m.Reason != "" {
+		fmt.Fprintf(&b, `<p style="margin:0 0 12px;">Mail này gửi tới <a class="mu" href="mailto:%s" style="color:%s;text-decoration:underline;">%s</a> vì %s.</p>`, esc(m.Recipient), muted, esc(m.Recipient), esc(m.Reason))
+	}
+	link := func(href, label string) string {
+		return fmt.Sprintf(`<a class="tx" href="%s" style="color:%s;font-weight:500;text-decoration:none;">%s</a>`, href, ink, label)
+	}
+	fmt.Fprintf(&b, `<p style="margin:0 0 12px;">%s &nbsp;|&nbsp; %s &nbsp;|&nbsp; %s</p>`, link(zaloHref, footerZalo), link(siteURLHref, "dienmayelc.com.vn"), link(policyHref, "Chính sách dữ liệu cá nhân"))
+	fmt.Fprintf(&b, `<p style="margin:0;">%s<br>%s</p></div>`, footerName, footerAddress)
+	return b.String()
 }
 
 // fieldRows is a two-column list inside a tile, a hairline between rows and none after the last.
@@ -335,7 +365,7 @@ func fieldRows(fields []Field) string {
 func FromText(body string) Message {
 	body = strings.ReplaceAll(strings.TrimSpace(body), "\r\n", "\n")
 	title, rest, _ := strings.Cut(body, "\n")
-	m := Message{Kind: "Cảnh báo", Title: strings.TrimSpace(title), Preheader: strings.TrimSpace(title)}
+	m := Message{Kind: "Cảnh báo", Reason: "bạn nhận cảnh báo hệ thống của ELC", Title: strings.TrimSpace(title), Preheader: strings.TrimSpace(title)}
 	for _, block := range strings.Split(rest, "\n\n") {
 		if block = strings.TrimSpace(block); block != "" {
 			m.Paragraphs = append(m.Paragraphs, block)

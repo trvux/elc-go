@@ -28,6 +28,8 @@ import (
 // smtpLoginTimeout is for login mail, sent while the user waits on the request.
 // smtpTextTimeout is for SendText (platform/alert): above the 25s each alert recipient gets
 // (elc-go#74); at 10s the sender cut those mails off whatever the caller allowed.
+var vietnam = time.FixedZone("ICT", 7*60*60) // the image may carry no tzdata
+
 const (
 	smtpLoginTimeout = 10 * time.Second
 	smtpTextTimeout  = 30 * time.Second
@@ -68,16 +70,26 @@ func NewSMTPEmailSender(host, port, username, password, from, appBaseURL string)
 // application.RequestMagicLink) and the 6-digit code for manual entry.
 func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken string, code string) error {
 	link := fmt.Sprintf("%s/magic-link#%s", s.appBaseURL, rawToken)
-	subject := "Đăng nhập dienmayelc.com.vn"
+	now := time.Now().In(vietnam)
+	subject := code + " là mã đăng nhập ELC của bạn" // the code first, so the lock screen shows it
 	text, page := mailhtml.Render(mailhtml.Message{
 		Kind:       "Đăng nhập",
-		Preheader:  "Đường dẫn đăng nhập, hết hạn sau 10 phút.",
+		Preheader:  "Bấm nút để đăng nhập, hoặc nhập mã. Hết hạn sau 10 phút.",
 		Title:      "Đăng nhập ELC",
 		Paragraphs: []string{"Bấm nút bên dưới để vào tài khoản. Đường dẫn hết hạn sau 10 phút."},
 		Buttons:    []mailhtml.Button{{Label: "Đăng nhập", URL: link}},
 		CodeHint:   "Không bấm được? Nhập mã này vào trang đăng nhập.",
 		Code:       code,
-		Note:       "Nếu không phải bạn yêu cầu, hãy bỏ qua email này.",
+		Tiles: [][]mailhtml.Field{{
+			{Label: "Tài khoản", Value: to},
+			{Label: "Gửi lúc", Value: now.Format("15:04 02/01/2006") + " (giờ Việt Nam)"},
+			{Label: "Hết hạn lúc", Value: now.Add(10 * time.Minute).Format("15:04"), Mono: true},
+		}},
+		Sections: []mailhtml.Section{
+			{Heading: "Nếu không phải bạn", Body: "Bỏ qua mail này, không cần làm gì thêm. Đường dẫn và mã tự hết hạn."},
+		},
+		Recipient: to,
+		Reason:    "có người nhập địa chỉ này để đăng nhập ELC",
 	})
 	return s.send(ctx, orDefault(s.loginTimeout, smtpLoginTimeout), to, subject, text, page)
 }
@@ -88,6 +100,7 @@ func (s *SMTPEmailSender) SendMagicLink(ctx context.Context, to string, rawToken
 // must be ASCII (RFC 5322), so a Vietnamese subject goes out RFC 2047 encoded.
 func (s *SMTPEmailSender) SendText(ctx context.Context, to, subject, body string) error {
 	m := mailhtml.FromText(body)
+	m.Recipient = to
 	return s.send(ctx, orDefault(s.textTimeout, smtpTextTimeout), to, subject, body, mailhtml.RenderHTML(m))
 }
 

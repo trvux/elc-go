@@ -101,3 +101,16 @@ func TestRender_HasHeaderWithLogoAndFooterWithContact(t *testing.T) {
 		t.Errorf("the embedded logo is not a PNG")
 	}
 }
+
+func TestRender_FooterSaysWhoGotItAndWhy(t *testing.T) {
+	text, page := Render(Message{Title: "x", Recipient: "a@example.com", Reason: "bạn là người nhận tin khách mới của ELC",
+		Sections: []Section{{Heading: "Nếu không phải bạn", Body: "Bỏ qua."}}})
+	for _, want := range []string{"a@example.com", "bạn là người nhận tin khách mới của ELC", "Nếu không phải bạn", "577/15/8 Vườn Lài", "zalo.me/0789978898", "Điện máy ELC"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("HTML missing %q", want)
+		}
+	}
+	if !strings.Contains(text, "Mail này gửi tới a@example.com vì") || !strings.Contains(text, "Nếu không phải bạn\nBỏ qua.") {
+		t.Errorf("text part: %q", text)
+	}
+}
