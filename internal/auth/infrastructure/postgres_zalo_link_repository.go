@@ -248,3 +248,16 @@ func (r *PostgresZaloLinkRepository) LeadStaff(ctx context.Context) ([]domain.Le
 	}
 	return out, nil
 }
+
+// Identity is the caller's own mailbox (lowercased) and the Zalo chat they linked, empty when none.
+// Used only to mark "you" on the alert recipients page.
+func (r *PostgresZaloLinkRepository) Identity(ctx context.Context, userID string) (email, chatID string, err error) {
+	err = r.pool.QueryRow(ctx, `
+		SELECT lower(coalesce(u.email, '')), coalesce(z.chat_id, '')
+		FROM users u LEFT JOIN zalo_recipients z ON z.user_id = u.id
+		WHERE u.id = $1`, userID).Scan(&email, &chatID)
+	if err != nil {
+		return "", "", fmt.Errorf("zalo link identity: %w", err)
+	}
+	return strings.TrimSpace(email), chatID, nil
+}

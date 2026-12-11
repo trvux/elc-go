@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -26,6 +27,21 @@ type Entry struct {
 	Name   string `json:"name"`
 	Detail string `json:"detail,omitempty"`
 	Reason string `json:"reason"`
+	// Me is true on the row that is the caller's own (their email, or the chat they linked).
+	Me bool `json:"is_me,omitempty"`
+}
+
+// Self is how the caller shows up in the lists: the address of their account and the Zalo chat
+// they linked (empty when none). Only used to set Entry.Me; never sent out.
+type Self struct {
+	Email  string
+	ChatID string
+}
+
+// WithSelf says how to find the caller's Self from their user id. Without it no row is marked.
+func (d *Directory) WithSelf(f func(ctx context.Context, userID string) (Self, error)) *Directory {
+	d.self = f
+	return d
 }
 
 // ChannelView is one channel. Configured is false when the server cannot send on it at all (no
@@ -47,6 +63,7 @@ type Directory struct {
 	cfg      Config
 	mailerOn bool
 	names    func(ctx context.Context) (map[string]string, error) // chat id -> the linked account's name
+	self     func(ctx context.Context, userID string) (Self, error)
 }
 
 // NewDirectory describes the channels Build makes from cfg. mailerOn is whether SMTP is set up;
@@ -154,5 +171,33 @@ func (h *DirectoryHandler) Get(w http.ResponseWriter, r *http.Request) {
 		httpserver.WriteError(w, err)
 		return
 	}
+	if h.d.self != nil {
+		if uid, ok := httpserver.UserIDFromContext(r.Context()); ok {
+			// A failed lookup only loses the "you" mark; the list itself is still true.
+			if me, err := h.d.self(r.Context(), uid); err == nil {
+				markSelf(&v, me)
+			}
+		}
+	}
 	httpserver.WriteJSON(w, http.StatusOK, v)
+}
+
+// markSelf sets Me on the caller's rows. Zalo rows hold masked ids, so compare the mask.
+func markSelf(v *View, me Self) {
+	email := strings.ToLower(strings.TrimSpace(me.Email))
+	for i := range v.Email.Recipients {
+		if email != "" && strings.ToLower(v.Email.Recipients[i].Name) == email {
+			v.Email.Recipients[i].Me = true
+		}
+	}
+	if me.ChatID == "" {
+		return
+	}
+	mask := zalobot.Mask(me.ChatID)
+	for i := range v.Zalo.Recipients {
+		e := &v.Zalo.Recipients[i]
+		if e.Name == mask || e.Detail == mask {
+			e.Me = true
+		}
+	}
 }

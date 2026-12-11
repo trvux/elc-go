@@ -33,3 +33,5 @@ Hai trạng thái trên trang cần phân biệt: kênh **chưa cấu hình** (e
 
 - Script watchdog (Go chết, web sập, đĩa đầy) chỉ đọc `ADMIN_EMAILS` cho email, và `ALERT_ZALO_CHAT_IDS` cộng Zalo đã gắn trong DB cho Zalo. Admin chỉ có trong DB không nhận **email** khi Go chết (Go không còn chạy để đọc DB cho nó).
 - Kênh email gửi tối đa khoảng 10 người trong hạn của kênh; nhiều hơn thì người cuối có thể bị cắt (có log).
+
+Mỗi dòng trả thêm `is_me: true` khi là của người đang gọi (email trùng email tài khoản, hoặc chat Zalo họ đã gắn). Không có `is_me` thì là người khác. Chat id vẫn che, không lộ.
