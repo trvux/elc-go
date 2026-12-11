@@ -156,6 +156,11 @@ func (r *fakeProductRepository) Update(ctx context.Context, product *domain.Prod
 	return product, nil
 }
 
+func (r *fakeProductRepository) SaveStatus(ctx context.Context, product *domain.Product) (*domain.Product, error) {
+	r.items[product.ID()] = product
+	return product, nil
+}
+
 func (r *fakeProductRepository) SoftDelete(ctx context.Context, id string) error {
 	p, ok := r.items[id]
 	if !ok {
