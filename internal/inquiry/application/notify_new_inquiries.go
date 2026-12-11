@@ -24,7 +24,30 @@ type Mailer interface {
 	SendText(ctx context.Context, to, subject, body string) error
 }
 
+// Staff is one active account that is told about leads.
+type Staff struct {
+	Name, Email string
+	ChatID      string // empty when no Zalo is linked
+	Admin       bool   // admin or super_admin
+}
+
+// StaffDirectory says who those accounts are.
+type StaffDirectory interface {
+	Staff(ctx context.Context) ([]Staff, error)
+}
+
+// Alerter tells admins that something is broken; *alert.Notifier is one.
+type Alerter interface {
+	Report(ctx context.Context, key string, down bool, text string)
+}
+
 const (
+	// escalateAfter is the retries a chat may fail before its owner gets the lead by mail: the
+	// fourth send, about 20 minutes in.
+	escalateAfter = 3
+	// mailed marks, among the delivered chats, a mailbox that already has the lead.
+	mailed = "mail:"
+
 	// emailAfter is how long chat gets before the lead goes by mail instead.
 	emailAfter = 24 * time.Hour
 	// giveUpAfter ends the retries when mail does not work either.
@@ -77,6 +100,8 @@ type InquiryNotifier struct {
 	mail    Mailer
 	mailTo  []string
 	siteURL string
+	staff   StaffDirectory
+	alerts  Alerter
 	log     *zap.Logger
 	now     func() time.Time
 	// held is the leads not to be touched before a time. Only the Run goroutine uses it.
@@ -86,6 +111,13 @@ type InquiryNotifier struct {
 // NewInquiryNotifier: chat is nil when there is no bot, mail is nil without SMTP.
 func NewInquiryNotifier(store domain.NotificationStore, chat StaffChat, mail Mailer, mailTo []string, siteURL string, log *zap.Logger) *InquiryNotifier {
 	return &InquiryNotifier{store: store, chat: chat, mail: mail, mailTo: mailTo, siteURL: strings.TrimRight(siteURL, "/"), log: log, now: time.Now, held: map[string]time.Time{}}
+}
+
+// Escalate adds the mail for admins who have no Zalo and for a person whose Zalo keeps failing,
+// and the alert about the latter (elc-go#110).
+func (n *InquiryNotifier) Escalate(staff StaffDirectory, alerts Alerter) *InquiryNotifier {
+	n.staff, n.alerts = staff, alerts
+	return n
 }
 
 // Run sends what is due, now and then every interval, until ctx ends. The queue is in the
@@ -141,18 +173,47 @@ func (n *InquiryNotifier) one(ctx context.Context, item *domain.Notification) {
 
 func (n *InquiryNotifier) notify(ctx context.Context, item *domain.Notification) error {
 	text := n.text(item)
-	complete, nobody, reason := n.sendChat(ctx, item, text)
+	var staff []Staff
+	var staffErr error
+	if n.staff != nil {
+		staff, staffErr = n.staff.Staff(ctx)
+	}
+	adminsDone := true
+	var adminReason string
+	switch {
+	case staffErr != nil:
+		adminsDone, adminReason = false, "staff: "+staffErr.Error()
+	case n.staff != nil && n.mail != nil:
+		for _, to := range n.adminsOffChat(staff) {
+			if err := n.mailOne(ctx, item, to, text); err != nil {
+				adminsDone, adminReason = false, "email: "+err.Error()
+			}
+		}
+	}
+
+	failed, nobody, reason := n.sendChat(ctx, item, text)
+	for id, err := range failed {
+		if item.Attempts >= escalateAfter && n.escalate(ctx, item, staff, id, text, err) {
+			delete(failed, id)
+		}
+	}
+	// failed is nil when the chats could not even be listed.
+	complete := failed != nil && len(failed) == 0 && adminsDone
+	if reason == "" {
+		reason = adminReason
+	}
+	onChat := slices.ContainsFunc(item.Delivered, func(d string) bool { return !strings.HasPrefix(d, mailed) })
 	now := n.now()
 	age := now.Sub(item.CreatedAt)
 
 	// After a day, one person having it is enough: they can call the customer.
 	if complete || (age >= emailAfter && len(item.Delivered) > 0) {
-		n.log.Info("inquiry notification sent", zap.String("inquiry", item.InquiryID), zap.Int("chats", len(item.Delivered)))
+		n.log.Info("inquiry notification sent", zap.String("inquiry", item.InquiryID), zap.Int("delivered", len(item.Delivered)))
 		return n.write(ctx, func(w context.Context) error { return n.store.Sent(w, item, now) })
 	}
 	// With nobody on chat, waiting a day would only delay the call.
-	if (nobody && len(item.Delivered) == 0) || age >= emailAfter {
-		err := n.sendMail(ctx, text)
+	if (nobody && !onChat) || age >= emailAfter {
+		err := n.sendMail(ctx, item, text)
 		if err == nil {
 			n.log.Info("inquiry notification sent by email", zap.String("inquiry", item.InquiryID), zap.String("chat", reason))
 			return n.write(ctx, func(w context.Context) error { return n.store.Sent(w, item, now) })
@@ -188,20 +249,20 @@ func clean(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "")
 }
 
-// sendChat sends to every linked chat that does not have it yet. complete means all of them now
-// do; nobody means there is no chat to send to at all.
-func (n *InquiryNotifier) sendChat(ctx context.Context, item *domain.Notification, text string) (complete, nobody bool, reason string) {
+// sendChat sends to every linked chat that does not have it yet. failed holds the chats that
+// refused; nobody means there is no chat to send to at all; reason is empty when all went well.
+func (n *InquiryNotifier) sendChat(ctx context.Context, item *domain.Notification, text string) (failed map[string]error, nobody bool, reason string) {
 	if n.chat == nil {
-		return false, true, "no chat bot"
+		return nil, true, "no chat bot"
 	}
 	ids, err := n.chat.Recipients(ctx)
 	if err != nil {
-		return false, false, "recipients: " + err.Error()
+		return nil, false, "recipients: " + err.Error()
 	}
 	if len(ids) == 0 {
-		return false, true, "nobody linked"
+		return nil, true, "nobody linked"
 	}
-	failed := 0
+	failed = map[string]error{}
 	for _, id := range ids {
 		if slices.Contains(item.Delivered, id) {
 			continue
@@ -210,27 +271,94 @@ func (n *InquiryNotifier) sendChat(ctx context.Context, item *domain.Notificatio
 		err := n.chat.Send(sendCtx, id, text)
 		cancel()
 		if err != nil {
-			failed++
+			failed[id] = err
 			reason = err.Error()
 			continue
 		}
 		item.Delivered = append(item.Delivered, id)
+		if n.alerts != nil {
+			n.alerts.Report(ctx, chatKey(id), false, "Zalo đã nhận lại tin khách mới của tài khoản bị lỗi trước đó ("+chatKey(id)+").")
+		}
 	}
-	return failed == 0, false, reason
+	return failed, false, reason
 }
 
-// sendMail succeeds when at least one mailbox took it.
-func (n *InquiryNotifier) sendMail(ctx context.Context, text string) error {
-	if n.mail == nil || len(n.mailTo) == 0 {
+// escalate mails the lead to the owner of a chat that keeps failing and tells the admins. It
+// reports whether that person now has the lead.
+func (n *InquiryNotifier) escalate(ctx context.Context, item *domain.Notification, staff []Staff, chatID, text string, cause error) bool {
+	who, outcome, has := "chat cấu hình sẵn, không gắn tài khoản", "Không có email để gửi thay.", false
+	if i := slices.IndexFunc(staff, func(s Staff) bool { return s.ChatID == chatID }); i >= 0 {
+		who = fmt.Sprintf("%s (%s)", staff[i].Name, staff[i].Email)
+		if err := n.mailOne(ctx, item, staff[i].Email, text); err != nil {
+			outcome = "Gửi email thay cũng lỗi."
+		} else {
+			item.Delivered = append(item.Delivered, chatID) // has it: no more chat retries
+			outcome, has = "Đã gửi tin khách qua email cho người này.", true
+		}
+	}
+	if n.alerts != nil {
+		n.alerts.Report(ctx, chatKey(chatID), true, fmt.Sprintf("Không gửi được tin khách mới qua Zalo cho %s.\nMã: %s\nLỗi: %s\n%s\nChuyển dev kiểm tra.",
+			who, chatKey(chatID), cut(cause.Error(), 300), outcome))
+	}
+	return has
+}
+
+// chatKey names a chat in alerts and logs without writing the whole id.
+func chatKey(id string) string {
+	return "lead-chat-" + id[max(0, len(id)-4):]
+}
+
+// adminsOffChat is every admin mailbox, from the allowlist and from the accounts, that no Zalo
+// message will reach.
+func (n *InquiryNotifier) adminsOffChat(staff []Staff) []string {
+	skip := map[string]bool{}
+	all := slices.Clone(n.mailTo)
+	for _, s := range staff {
+		if s.ChatID != "" && n.chat != nil {
+			skip[strings.ToLower(s.Email)] = true
+		}
+		if s.Admin {
+			all = append(all, s.Email)
+		}
+	}
+	var out []string
+	for _, to := range all {
+		if key := strings.ToLower(to); !skip[key] {
+			skip[key] = true
+			out = append(out, to)
+		}
+	}
+	return out
+}
+
+// mailOne sends the lead to one mailbox unless it already has it.
+func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification, to, text string) error {
+	if n.mail == nil {
+		return fmt.Errorf("not set up")
+	}
+	mark := mailed + strings.ToLower(to)
+	if slices.Contains(item.Delivered, mark) {
+		return nil
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, mailTimeout)
+	defer cancel()
+	if err := n.mail.SendText(sendCtx, to, notifySubject, text); err != nil {
+		return err
+	}
+	item.Delivered = append(item.Delivered, mark)
+	return nil
+}
+
+// sendMail succeeds when at least one admin mailbox has it.
+func (n *InquiryNotifier) sendMail(ctx context.Context, item *domain.Notification, text string) error {
+	// An admin known only from the accounts may have it already.
+	sent := slices.ContainsFunc(item.Delivered, func(d string) bool { return strings.HasPrefix(d, mailed) })
+	if !sent && (n.mail == nil || len(n.mailTo) == 0) {
 		return fmt.Errorf("not set up")
 	}
 	var last error
-	sent := false
 	for _, to := range n.mailTo {
-		sendCtx, cancel := context.WithTimeout(ctx, mailTimeout)
-		err := n.mail.SendText(sendCtx, to, notifySubject, text)
-		cancel()
-		if err != nil {
+		if err := n.mailOne(ctx, item, to, text); err != nil {
 			last = err
 			continue
 		}

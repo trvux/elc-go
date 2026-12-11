@@ -116,3 +116,10 @@ func CanReceiveAlerts(role string) bool {
 func CanReceiveLeadNotices(role string) bool {
 	return Role(role) == RoleUser || CanReceiveAlerts(role)
 }
+
+// LeadStaff is an account that passes CanReceiveLeadNotices.
+type LeadStaff struct {
+	Name, Email string
+	ChatID      string // empty when no Zalo is linked
+	Admin       bool   // passes CanReceiveAlerts
+}

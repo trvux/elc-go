@@ -21,7 +21,8 @@ type Notification struct {
 	CreatedAt   time.Time
 
 	Attempts int
-	// Delivered are the chats that already have it, so a retry does not send it to them again.
+	// Delivered are the chats, and the mailboxes as "mail:<address>", that already have it, so a
+	// retry does not send it to them again.
 	Delivered []string
 }
 
