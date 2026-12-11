@@ -1,9 +1,23 @@
 # RFC: Hạ tầng VPS, Next.js, Go API: các vấn đề đã xác nhận + kế hoạch fix
 
-- **Status**: In progress — Phase 0 (V1-V3, V5 một phần), Phase 1 (G2, G3, G5) và G7 (IP khách) đã xong và deploy (xem mục 9). Phase 2 (metrics, Prometheus, Grafana, process-exporter) đang làm (xem cuối mục 9), Phase 3 (Next RAM/pm2) và Phase 4 chưa bắt đầu. Cập nhật Status trong cùng commit/PR khi làm xong từng phase (xem `CLAUDE.md`).
-- **Date**: 2026-10-08
+- **Status**: **Đóng 2026-12-12.** Phase 0-1 và G7 đã xong và đang chạy trên production. **Phase 2 (metrics, Prometheus, Grafana, process-exporter) bỏ, không làm** (chủ dự án quyết 2026-12-12). Phase 3 (pm2/Next) và Phase 4 không còn theo dõi ở đây. Giữ làm lịch sử và làm nguồn cho các mục V/G/N còn lại bên dưới.
+- **Date**: 2026-10-08 (đóng 2026-12-12)
 - **Phạm vi**: VPS `vps-elc` (103.179.189.179), `elc-go` (repo này), `elc-temp` (Next.js frontend)
 - **Cách dùng file này**: mỗi vấn đề có mã (V/G/N/F) + bằng chứng + hướng fix + cách kiểm tra. Phần "Kế hoạch" ở cuối tham chiếu lại các mã này.
+
+## Hiện trạng 2026-12-12 (đối chiếu trên máy chủ, chỉ đọc)
+
+| Mục | Kết quả |
+|---|---|
+| V1 swap | Xong: swap 2047MB. |
+| V2 cổng 8090 và 3000 | Xong: cả hai chỉ nghe `127.0.0.1`; nginx là đường duy nhất vào. |
+| V3 log và đĩa | Log container có giới hạn (`docker-compose.yml`). **Chưa gọn:** ảnh Docker còn khoảng 26.9GB. |
+| V4 pm2 `fork` so với cluster | **Chưa đổi:** `elc-tem` vẫn chạy `fork_mode`. |
+| G2 access log, G3 healthcheck, G5 timeout, G7 IP khách | Xong: `/healthz` làm healthcheck của container. |
+| G1 metrics, mục 5 stack observability | **Không làm** (Phase 2 bị bỏ): không có container Prometheus hay Grafana. |
+| Cảnh báo sự cố | Thay bằng cảnh báo qua Zalo và email: `docs/alerts.md`, `deploy/alert-watchdog.md`. Web (Next) sập hoặc đầy đĩa vẫn chưa có cảnh báo (elc-go#9). |
+
+Phần còn lại của tài liệu giữ nguyên như lúc viết (2026-10-08); mục 5, 6, 7 và 9 mô tả kế hoạch cũ, đừng làm theo nếu chưa đối chiếu với bảng trên.
 
 ## 0. Tóm tắt (BLUF)
 
