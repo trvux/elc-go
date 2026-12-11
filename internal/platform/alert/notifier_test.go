@@ -299,3 +299,33 @@ func TestNotifierLogsEachDeliveredSendWithoutTheText(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitTimeoutWaitsForASlowSend(t *testing.T) {
+	ch := &fakeChannel{name: "zalo", block: make(chan struct{})}
+	n, _, _ := newTestNotifier(ch)
+	n.Report(context.Background(), "k", true, "hỏng")
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		close(ch.block)
+	}()
+	if !n.WaitTimeout(2 * time.Second) {
+		t.Fatal("timed out although the send finishes in 50ms")
+	}
+	if got := ch.got(); len(got) != 1 {
+		t.Fatalf("returned before the send finished: %v", got)
+	}
+}
+
+func TestWaitTimeoutGivesUpOnAStuckSend(t *testing.T) {
+	ch := &fakeChannel{name: "zalo", block: make(chan struct{})}
+	n, _, _ := newTestNotifier(ch)
+	n.Report(context.Background(), "k", true, "hỏng")
+	defer close(ch.block)
+	start := time.Now()
+	if n.WaitTimeout(50 * time.Millisecond) {
+		t.Fatal("reported done although the send is stuck")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("took %v, want about 50ms", time.Since(start))
+	}
+}

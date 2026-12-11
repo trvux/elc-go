@@ -419,7 +419,15 @@ func main() {
 	case <-notifyDone:
 	case <-shutdownCtx.Done():
 	}
+	// Alerts still being sent in the background must not be cut off by the exit. Own budget:
+	// Shutdown above may have used up shutdownCtx.
+	if !alerts.WaitTimeout(alertDrainTimeout) {
+		log.Warn("alerts still sending at exit, giving up", zap.Duration("after", alertDrainTimeout))
+	}
 }
+
+// alertDrainTimeout bounds how long shutdown waits for in-flight alerts (#77).
+const alertDrainTimeout = 5 * time.Second
 
 // leadStaff hands the auth accounts to the lead notifier.
 type leadStaff struct {

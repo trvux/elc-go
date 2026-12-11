@@ -78,6 +78,24 @@ func (n *Notifier) Report(ctx context.Context, key string, down bool, text strin
 // Wait returns when every send started so far has finished: for shutdown and tests.
 func (n *Notifier) Wait() { n.wg.Wait() }
 
+// WaitTimeout is Wait with a limit, for shutdown: a stuck provider must not hold the process
+// open. It reports whether every send finished in time.
+func (n *Notifier) WaitTimeout(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		n.wg.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	}
+}
+
 func (n *Notifier) send(ctx context.Context, channel Channel, key, text string) {
 	name := channel.Name()
 	// A bug in one provider's code must not take the whole server down with it.
