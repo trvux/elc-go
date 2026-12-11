@@ -70,7 +70,11 @@ const (
 
 	// notifyBatch is large so one digest can take a whole burst.
 	maxDigestRows = 100 // rows of the mail table; the rest is one line
-	notifyBatch   = 500
+	// divider separates the header, the body and the footer of a chat message. Zalo has no rule
+	// element, so it is a run of box-drawing characters that fits one line of a phone.
+	divider = "────────────────"
+
+	notifyBatch = 500
 	// capPerWindow leads get their own message in any capWindow; the rest share at most one
 	// digest per capWindow. The bot's monthly quota is shared with the system alerts (elc-go#106).
 	capPerWindow = 5
@@ -262,8 +266,9 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 	var b zalobot.Builder
 	b.Write(fmt.Sprintf("%d khách mới nữa cần gọi lại\n", len(items)), "b", "f_18")
 	b.Write(fmt.Sprintf("Quá %d tin mỗi giờ nên gộp lại. Nếu lạ, có thể form đang bị spam.\n", capPerWindow))
+	b.Write(divider + "\n")
 	// room keeps space for the tail and the line saying how many are left out.
-	room := maxText - len([]rune(tail)) - 40
+	room := maxText - len([]rune(tail)) - 80
 	var rowsText []string
 	mail := mailhtml.Message{
 		Kind:      "Tin gộp",
@@ -293,8 +298,9 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 			rowsText = append(rowsText, line)
 		}
 	}
-	b.Span(func() { b.Write(strings.Join(rowsText, "")) }, "lst_1")
+	b.Write(strings.Join(rowsText, ""))
 	mail.Tiles = [][]mailhtml.Field{rows}
+	b.Write(divider + "\n")
 	b.Write(tail)
 	return note{Chat: b.Rich(), Mail: mail}
 }
@@ -575,6 +581,7 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 	if when := urgentLabels[urgency]; when != "" {
 		b.Write("GẤP: "+when+"\n", "b", "c_f27806")
 	}
+	b.Write(divider + "\n")
 	line("Tên", cut(item.Name, maxName), true)
 	line("SĐT", item.Phone, true)
 	line("Email", cut(deref(item.Email), 100), false)
@@ -584,22 +591,17 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 			interest = fallback
 		}
 	}
-	// What the customer wants, as a bulleted block.
-	b.Span(func() {
-		line("Quan tâm", cut(interest, 200), false)
-		line("Khu vực", cut(answer("khuVuc"), 100), false)
-		line("Muốn liên hệ qua", label(contactLabels, answer("contactPreference")), false)
-		if urgentLabels[urgency] == "" {
-			line("Thời gian", label(timingLabels, urgency), false)
-		}
-	}, "lst_1")
+	line("Quan tâm", cut(interest, 200), false)
+	line("Khu vực", cut(answer("khuVuc"), 100), false)
+	line("Muốn liên hệ qua", label(contactLabels, answer("contactPreference")), false)
+	if urgentLabels[urgency] == "" {
+		line("Thời gian", label(timingLabels, urgency), false)
+	}
 	// What is left of the 2000 characters after the lines still to come, shared by the two free texts.
-	room := maxText - b.Len() - len([]rune(tail)) - 80
+	room := maxText - b.Len() - len([]rune(tail)) - 120
 	msgLimit := min(maxMessage, max(room*2/5, 0))
 	if msg := strings.TrimSpace(cut(deref(item.Message), msgLimit)); msg != "" && msgLimit > 0 {
-		b.Write("Lời nhắn:\n")
-		b.Write(msg+"\n", "i", "ind_1") // the customer's own words, set in
-		fields = append(fields, mailhtml.Field{Label: "Lời nhắn", Value: msg})
+		line("Lời nhắn", msg, false)
 		room -= len([]rune(msg))
 	}
 	if brief, limit := answer("brief"), min(maxBrief, max(room, 0)); brief != "" && limit > 0 {
@@ -607,10 +609,16 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 		b.Write(brief + "\n")
 		fields = append(fields, mailhtml.Field{Value: brief})
 	}
+	// Footer of the chat message: when it came, how many files, then the link.
+	sent := item.CreatedAt.In(vietnam).Format("15:04 02/01")
+	foot := "Gửi lúc " + sent
 	if item.Attachments > 0 {
-		line("Đính kèm", fmt.Sprintf("%d tệp", item.Attachments), false)
+		foot += fmt.Sprintf(" · %d tệp", item.Attachments)
+		fields = append(fields, mailhtml.Field{Label: "Đính kèm", Value: fmt.Sprintf("%d tệp", item.Attachments)})
 	}
-	line("Gửi lúc", item.CreatedAt.In(vietnam).Format("15:04 02/01"), false)
+	fields = append(fields, mailhtml.Field{Label: "Gửi lúc", Value: sent})
+	b.Write(divider + "\n")
+	b.Write(foot + "\n")
 	for i := range fields {
 		switch fields[i].Label {
 		case "SĐT":
