@@ -34,14 +34,22 @@ CREATE UNIQUE INDEX IF NOT EXISTS hp_pages_slug_unique_active ON hp_pages (slug)
 -- NOT include 'hp_page' (confirmed via backups/elc_public.sql:1099). Without
 -- this ALTER, every INSERT into hp_pages fails identically to the bug
 -- fixed in internal/project-type/migrations/000002_drop_broken_legacy_slug_trigger.up.sql.
-ALTER TABLE slug_registry DROP CONSTRAINT IF EXISTS slug_registry_entity_type_check;
-ALTER TABLE slug_registry ADD CONSTRAINT slug_registry_entity_type_check
-    CHECK (entity_type = ANY (ARRAY[
-        'page'::text, 'product'::text, 'category'::text, 'categories'::text,
-        'group'::text, 'brand'::text, 'project'::text, 'project_type'::text,
-        'service_group'::text, 'service'::text, 'news_category'::text,
-        'news'::text, 'hp_page'::text
-    ]));
+-- Since elc-go#19 this runs on an empty database too, where slug_registry (a Supabase-era table
+-- no migration creates, dropped later by redirect/000011) does not exist: then there is nothing
+-- to allow-list. The statements are the same on a database that has the table.
+DO $slug_registry$
+BEGIN
+  IF to_regclass('public.slug_registry') IS NOT NULL THEN
+    ALTER TABLE slug_registry DROP CONSTRAINT IF EXISTS slug_registry_entity_type_check;
+    ALTER TABLE slug_registry ADD CONSTRAINT slug_registry_entity_type_check
+        CHECK (entity_type = ANY (ARRAY[
+            'page'::text, 'product'::text, 'category'::text, 'categories'::text,
+            'group'::text, 'brand'::text, 'project'::text, 'project_type'::text,
+            'service_group'::text, 'service'::text, 'news_category'::text,
+            'news'::text, 'hp_page'::text
+        ]));
+  END IF;
+END $slug_registry$;
 
 CREATE OR REPLACE FUNCTION public.sync_hp_page_slug_registry() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
