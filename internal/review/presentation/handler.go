@@ -1,6 +1,7 @@
 package presentation
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -36,9 +37,22 @@ func entityColumnFor(entityType string) (string, bool) {
 	}
 }
 
+// Notifier tells staff about a review that was just saved (elc-go#56). Optional.
+type Notifier interface {
+	Notify(ctx context.Context, r *domain.Review)
+}
+
 type ReviewHandler struct {
 	repo          domain.ReviewRepository
 	createLimiter *ratelimit.Limiter
+	notifier      Notifier
+}
+
+// WithNotifier makes Create tell staff after a review is saved, in the background: a slow or
+// failing chat never delays or undoes the review.
+func (h *ReviewHandler) WithNotifier(n Notifier) *ReviewHandler {
+	h.notifier = n
+	return h
 }
 
 func NewReviewHandler(repo domain.ReviewRepository) *ReviewHandler {
@@ -115,6 +129,14 @@ func (h *ReviewHandler) Create(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpserver.WriteError(w, err)
 		return
+	}
+
+	if h.notifier != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			h.notifier.Notify(ctx, review)
+		}()
 	}
 
 	httpserver.WriteJSON(w, http.StatusCreated, toReviewResponse(review))
