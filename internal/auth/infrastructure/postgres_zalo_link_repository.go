@@ -183,3 +183,32 @@ func (r *PostgresZaloLinkRepository) linkedChats(ctx context.Context, may func(r
 	}
 	return ids, nil
 }
+
+// LeadStaff is every active account that is told about leads, linked to Zalo or not.
+func (r *PostgresZaloLinkRepository) LeadStaff(ctx context.Context) ([]domain.LeadStaff, error) {
+	rows, err := r.pool.Query(ctx, `
+		SELECT COALESCE(NULLIF(u.name, ''), u.email), u.email, u.role::text, COALESCE(z.chat_id, '')
+		FROM users u LEFT JOIN zalo_recipients z ON z.user_id = u.id
+		WHERE u.status = $1
+		ORDER BY u.created_at, u.id`, string(domain.UserStatusActive))
+	if err != nil {
+		return nil, fmt.Errorf("lead staff: %w", err)
+	}
+	defer rows.Close()
+	var out []domain.LeadStaff
+	for rows.Next() {
+		var s domain.LeadStaff
+		var role string
+		if err := rows.Scan(&s.Name, &s.Email, &role, &s.ChatID); err != nil {
+			return nil, fmt.Errorf("lead staff: %w", err)
+		}
+		if domain.CanReceiveLeadNotices(role) {
+			s.Admin = domain.CanReceiveAlerts(role)
+			out = append(out, s)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("lead staff: %w", err)
+	}
+	return out, nil
+}

@@ -239,6 +239,7 @@ func main() {
 	go func() {
 		defer close(notifyDone)
 		inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, alertMailer, alertCfg.EmailTo, appBaseURL, log).
+			Escalate(leadStaff{zaloLinkRepo}, alerts).
 			Run(notifyCtx, 15*time.Second)
 	}()
 	// Customer files (drawings, site photos) live in a PRIVATE bucket, separate from the
@@ -424,6 +425,23 @@ func main() {
 	case <-notifyDone:
 	case <-shutdownCtx.Done():
 	}
+}
+
+// leadStaff hands the auth accounts to the lead notifier.
+type leadStaff struct {
+	repo *authinfra.PostgresZaloLinkRepository
+}
+
+func (l leadStaff) Staff(ctx context.Context) ([]inquiryapplication.Staff, error) {
+	accounts, err := l.repo.LeadStaff(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]inquiryapplication.Staff, len(accounts))
+	for i, a := range accounts {
+		out[i] = inquiryapplication.Staff(a)
+	}
+	return out, nil
 }
 
 // zaloStaffChat sends lead notifications through the alert bot.

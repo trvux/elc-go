@@ -314,6 +314,20 @@ func TestZaloLeadRecipientsAreActiveStaff(t *testing.T) {
 			t.Errorf("%s should not receive lead notices", not)
 		}
 	}
+	staff, err := NewPostgresZaloLinkRepository(pool).LeadStaff(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admins := map[string]bool{}
+	for _, s := range staff {
+		if s.ChatID == "zz-r-member" || s.ChatID == "zz-r-disabled" {
+			t.Errorf("%s is not lead staff", s.ChatID)
+		}
+		admins[s.ChatID] = s.Admin
+	}
+	if !admins["zz-r-admin"] || !admins["zz-r-super"] || admins["zz-r-user"] {
+		t.Errorf("admin flag wrong: %v", admins)
+	}
 	if _, err := pool.Exec(ctx, `UPDATE users SET status = 'disabled' WHERE id = $1`, user); err != nil {
 		t.Fatal(err)
 	}

@@ -287,3 +287,73 @@ func TestInquiryNotifier_ShowsFormCodesAsWords(t *testing.T) {
 		}
 	}
 }
+
+type fakeStaff []Staff
+
+func (f fakeStaff) Staff(context.Context) ([]Staff, error) { return f, nil }
+
+type fakeAlerts struct{ down []string }
+
+func (a *fakeAlerts) Report(_ context.Context, _ string, down bool, text string) {
+	if down {
+		a.down = append(a.down, text)
+	}
+}
+
+func mailedTo(m *fakeMail) []string {
+	var to []string
+	for _, g := range m.got {
+		addr, _, _ := strings.Cut(g, "\n")
+		to = append(to, addr)
+	}
+	slices.Sort(to)
+	return to
+}
+
+func TestInquiryNotifier_MailsThePersonZaloKeepsFailing(t *testing.T) {
+	chat := &fakeChat{ids: []string{"a", "b"}, broken: map[string]bool{"b": true}}
+	mail, alerts := &fakeMail{}, &fakeAlerts{}
+	n, q := rig(created, chat, mail)
+	n.Escalate(fakeStaff{
+		{Name: "Admin", Email: "admin@elc.test", ChatID: "a", Admin: true},
+		{Name: "Chị Tư", Email: "tu@elc.test", ChatID: "b"},
+	}, alerts)
+
+	for range 3 { // the first send and two retries
+		n.RunOnce(context.Background())
+	}
+	if len(mail.got) != 0 || len(alerts.down) != 0 {
+		t.Fatalf("too early: mail=%v alerts=%v", mail.got, alerts.down)
+	}
+	n.RunOnce(context.Background())
+
+	if q.sent != 1 || !slices.Equal(mailedTo(mail), []string{"tu@elc.test"}) || len(chat.got["a"]) != 1 {
+		t.Fatalf("sent=%d mail=%v chats=%v", q.sent, mailedTo(mail), chat.got)
+	}
+	if len(alerts.down) != 1 || !strings.Contains(alerts.down[0], "tu@elc.test") || !strings.Contains(alerts.down[0], "zalo down") {
+		t.Fatalf("alert must name the account and the error: %v", alerts.down)
+	}
+	for _, secret := range []string{"Anh Ba", "0900000000", "Gọi sau 17h"} {
+		if strings.Contains(alerts.down[0], secret) {
+			t.Errorf("alert carries customer data %q", secret)
+		}
+	}
+}
+
+func TestInquiryNotifier_AdminsWithoutZaloAlwaysGetMailOnce(t *testing.T) {
+	chat := &fakeChat{ids: []string{"a", "b"}, broken: map[string]bool{"b": true}}
+	mail := &fakeMail{}
+	n, q := rig(created, chat, mail) // admin@elc.test is on the allowlist
+	n.Escalate(fakeStaff{
+		{Email: "admin@elc.test", Admin: true},
+		{Email: "sep@elc.test", Admin: true},
+		{Email: "linked@elc.test", ChatID: "a", Admin: true},
+		{Email: "nv@elc.test"},
+	}, &fakeAlerts{})
+	n.RunOnce(context.Background())
+	chat.broken = nil
+	n.RunOnce(context.Background())
+	if q.sent != 1 || !slices.Equal(mailedTo(mail), []string{"admin@elc.test", "sep@elc.test"}) {
+		t.Fatalf("sent=%d mail=%v", q.sent, mailedTo(mail))
+	}
+}
