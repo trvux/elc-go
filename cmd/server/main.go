@@ -471,6 +471,6 @@ type zaloStaffChat struct {
 
 func (z zaloStaffChat) Recipients(ctx context.Context) ([]string, error) { return z.to(ctx) }
 
-func (z zaloStaffChat) Send(ctx context.Context, chatID, text string) error {
-	return z.bot.SendMessage(ctx, chatID, text)
+func (z zaloStaffChat) Send(ctx context.Context, chatID string, msg zalobot.Rich) error {
+	return z.bot.SendRich(ctx, chatID, msg)
 }

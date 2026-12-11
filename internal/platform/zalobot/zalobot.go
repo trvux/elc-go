@@ -48,7 +48,23 @@ func New(apiBase, token string, hc *http.Client) *Client {
 
 // SendMessage sends one private message to chatID, cut to what Zalo accepts.
 func (c *Client) SendMessage(ctx context.Context, chatID, text string) error {
-	_, err := c.call(ctx, "sendMessage", map[string]string{"chat_id": chatID, "text": clip(text)})
+	_, err := c.call(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": clip(text)})
+	return err
+}
+
+// SendRich sends a styled message. If Zalo refuses it with an answer of its own (not a network
+// failure, not one of the errors that would refuse any text: token, chat, quota), the same text
+// goes again without styles, so a formatting problem never costs the message. An answer that says
+// not ok means nothing was sent, so the second try cannot double it.
+func (c *Client) SendRich(ctx context.Context, chatID string, r Rich) error {
+	if len(r.Styles) == 0 {
+		return c.SendMessage(ctx, chatID, r.Text)
+	}
+	_, err := c.call(ctx, "sendMessage", map[string]any{"chat_id": chatID, "text": clip(r.Text), "text_styles": r.Styles})
+	var refused *APIError
+	if errors.As(err, &refused) && refused.styleSuspect() {
+		return c.SendMessage(ctx, chatID, r.Text)
+	}
 	return err
 }
 
@@ -59,7 +75,7 @@ func (c *Client) SendMessage(ctx context.Context, chatID, text string) error {
 // short otherwise; the alert channel's client has 10 seconds). Prefer a client with no Timeout
 // and bound each call with ctx.
 func (c *Client) GetUpdates(ctx context.Context, timeoutSec int) ([]Update, error) {
-	result, err := c.call(ctx, "getUpdates", map[string]string{"timeout": strconv.Itoa(timeoutSec)})
+	result, err := c.call(ctx, "getUpdates", map[string]any{"timeout": strconv.Itoa(timeoutSec)})
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +127,7 @@ type rawEvent struct {
 }
 
 // call POSTs a JSON body to bot<TOKEN>/<method> and returns "result" of an ok answer.
-func (c *Client) call(ctx context.Context, method string, in map[string]string) (json.RawMessage, error) {
+func (c *Client) call(ctx context.Context, method string, in map[string]any) (json.RawMessage, error) {
 	payload, err := json.Marshal(in)
 	if err != nil {
 		return nil, err
@@ -154,22 +170,40 @@ func (c *Client) call(ctx context.Context, method string, in map[string]string) 
 	return nil, apiError(code, body.Description)
 }
 
+// APIError is an answer of Zalo that says the call failed (as opposed to a network failure).
+type APIError struct {
+	Code int
+	msg  string
+}
+
+func (e *APIError) Error() string { return e.msg }
+
+// styleSuspect: the refusals that depend on the request body rather than on the bot, the chat or
+// the quota, so sending the text without styles may get through.
+func (e *APIError) styleSuspect() bool {
+	switch e.Code {
+	case 401, 410, 422, 429:
+		return false
+	}
+	return true
+}
+
 // apiError turns an error code of bot.zapps.me/docs/error-code into words a person can act on.
 func apiError(code int, description string) error {
 	switch code {
 	case 401:
-		return errors.New("zalo: token không hợp lệ (401)")
+		return &APIError{code, "zalo: token không hợp lệ (401)"}
 	case 410:
-		return errors.New("zalo: chat_id không hợp lệ (410)")
+		return &APIError{code, "zalo: chat_id không hợp lệ (410)"}
 	case 422:
-		return errors.New("zalo: bot không được gửi tới người này (422)")
+		return &APIError{code, "zalo: bot không được gửi tới người này (422)"}
 	case 429:
-		return errors.New("zalo: hết hạn mức tin hằng tháng của bot (429, quota exceeded)")
+		return &APIError{code, "zalo: hết hạn mức tin hằng tháng của bot (429, quota exceeded)"}
 	}
 	if r := []rune(description); len(r) > 200 {
 		description = string(r[:200])
 	}
-	return fmt.Errorf("zalo trả lỗi %d: %s", code, description)
+	return &APIError{code, fmt.Sprintf("zalo trả lỗi %d: %s", code, description)}
 }
 
 // scrub drops the URL from a network error: the URL carries the bot token.

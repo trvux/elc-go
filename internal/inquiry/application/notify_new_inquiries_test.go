@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"go.uber.org/zap"
 
 	"github.com/trvux/elc-go/internal/inquiry/domain"
 	"github.com/trvux/elc-go/internal/platform/mailhtml"
+	"github.com/trvux/elc-go/internal/platform/zalobot"
 )
 
 type fakeQueue struct {
@@ -52,7 +54,8 @@ type fakeChat struct {
 }
 
 func (c *fakeChat) Recipients(context.Context) ([]string, error) { return c.ids, nil }
-func (c *fakeChat) Send(_ context.Context, id, text string) error {
+func (c *fakeChat) Send(_ context.Context, id string, msg zalobot.Rich) error {
+	text := msg.Text
 	if c.broken[id] {
 		return errors.New("zalo down")
 	}
@@ -225,8 +228,10 @@ type funcChat struct {
 	send func(id, text string) error
 }
 
-func (c funcChat) Recipients(context.Context) ([]string, error)  { return []string{"a"}, nil }
-func (c funcChat) Send(_ context.Context, id, text string) error { return c.send(id, text) }
+func (c funcChat) Recipients(context.Context) ([]string, error) { return []string{"a"}, nil }
+func (c funcChat) Send(_ context.Context, id string, msg zalobot.Rich) error {
+	return c.send(id, msg.Text)
+}
 
 func TestInquiryNotifier_OneBadLeadDoesNotBlockTheNext(t *testing.T) {
 	bad, good := notice(), notice()
@@ -466,7 +471,53 @@ func TestInquiryNotifier_MailHasRowsLinksAndAnUrgentBox(t *testing.T) {
 		t.Errorf("plain part wrong:\n%s", plain)
 	}
 	// The chat text is unchanged by the mail: it still starts the urgency line first.
-	if !strings.HasPrefix(n.note(item).Text, "Khách mới cần gọi lại\nGẤP: trong 1-2 giờ\n") {
-		t.Errorf("chat text changed:\n%s", n.note(item).Text)
+	if !strings.HasPrefix(n.note(item).Chat.Text, "Khách mới cần gọi lại\nGẤP: trong 1-2 giờ\n") {
+		t.Errorf("chat text changed:\n%s", n.note(item).Chat.Text)
 	}
+}
+
+func TestInquiryNotifier_ChatMessageIsStyledAndAlwaysKeepsItsLink(t *testing.T) {
+	n, _ := rig(created, &fakeChat{}, &fakeMail{})
+	item := notice()
+	long := strings.Repeat("đ", 5000)
+	item.Interest, item.Name = long, long
+	item.Message = &long
+	item.QualifyData = json.RawMessage(`{"urgency":"gap-1-2-gio","khuVuc":"` + long + `","brief":"` + long + `"}`)
+	r := n.note(item).Chat
+
+	if got := len([]rune(r.Text)); got > 2000 {
+		t.Fatalf("chat text has %d characters, Zalo takes 2000", got)
+	}
+	if !strings.HasSuffix(r.Text, "https://elc.test/admin/inquiries") {
+		t.Errorf("the link to the lead was cut off: …%s", r.Text[len(r.Text)-60:])
+	}
+	units := len(utf16.Encode([]rune(r.Text)))
+	var orange, bold bool
+	for _, s := range r.Styles {
+		if s.Start < 0 || s.Len <= 0 || s.Start+s.Len > units {
+			t.Errorf("style %+v is outside the text (%d units)", s, units)
+		}
+		orange = orange || slices.Contains(s.St, "c_f27806")
+		bold = bold || slices.Contains(s.St, "b")
+	}
+	if !orange || !bold {
+		t.Errorf("an urgent lead needs a bold orange line: %+v", r.Styles)
+	}
+}
+
+func TestInquiryNotifier_ChatMessageStyleCoversExactlyTheUrgentLine(t *testing.T) {
+	n, _ := rig(created, &fakeChat{}, &fakeMail{})
+	item := notice()
+	item.QualifyData = json.RawMessage(`{"urgency":"gap-1-2-gio"}`)
+	r := n.note(item).Chat
+	u := utf16.Encode([]rune(r.Text))
+	for _, s := range r.Styles {
+		if slices.Contains(s.St, "c_f27806") {
+			if got := string(utf16.Decode(u[s.Start : s.Start+s.Len])); got != "GẤP: trong 1-2 giờ\n" {
+				t.Errorf("the orange run covers %q", got)
+			}
+			return
+		}
+	}
+	t.Error("no orange run")
 }
