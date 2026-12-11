@@ -32,15 +32,22 @@ const inquiryColumns = `id, name, phone, email, message, product_id, project_id,
 	source_ip, user_agent, created_at, updated_at`
 
 func (r *PostgresInquiryRepository) Create(ctx context.Context, inquiry *domain.Inquiry) (*domain.Inquiry, error) {
+	// One statement, so a form lead is never saved without its place in the notification queue
+	// (elc-go#55). A contact click has no name or phone yet and is not announced.
 	query := `
-		INSERT INTO inquiries (
-			name, phone, email, message, product_id, project_id, service_id,
-			lead_type, sub_type, qualify_data, attachments,
-			channel, gclid, utm_source, utm_medium, utm_campaign, utm_term, utm_content, ga_client_id, session_id,
-			status, source_ip, user_agent
+		WITH created AS (
+			INSERT INTO inquiries (
+				name, phone, email, message, product_id, project_id, service_id,
+				lead_type, sub_type, qualify_data, attachments,
+				channel, gclid, utm_source, utm_medium, utm_campaign, utm_term, utm_content, ga_client_id, session_id,
+				status, source_ip, user_agent
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+			RETURNING ` + inquiryColumns + `
+		), queued AS (
+			INSERT INTO inquiry_notifications (inquiry_id) SELECT id FROM created WHERE channel = 'form'
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
-		RETURNING ` + inquiryColumns
+		SELECT ` + inquiryColumns + ` FROM created`
 
 	// attachments is a domain []Attachment — marshaled to JSON here so pgx sends
 	// it as a jsonb value rather than encoding a Go slice as a postgres

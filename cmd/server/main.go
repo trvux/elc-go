@@ -39,6 +39,7 @@ import (
 	grouppresentation "github.com/trvux/elc-go/internal/group/presentation"
 	hppageinfra "github.com/trvux/elc-go/internal/hp-page/infrastructure"
 	hppagepresentation "github.com/trvux/elc-go/internal/hp-page/presentation"
+	inquiryapplication "github.com/trvux/elc-go/internal/inquiry/application"
 	inquiryinfra "github.com/trvux/elc-go/internal/inquiry/infrastructure"
 	inquirypresentation "github.com/trvux/elc-go/internal/inquiry/presentation"
 	newsinfra "github.com/trvux/elc-go/internal/news/infrastructure"
@@ -223,6 +224,19 @@ func main() {
 	}
 
 	inquiryRepo := inquiryinfra.NewPostgresInquiryRepository(pool)
+	// New form leads are announced to the same people as the alerts: Zalo first, admin email as
+	// the fallback (elc-go#55).
+	var leadChat inquiryapplication.StaffChat // stays a nil interface without a bot
+	if alertCfg.ZaloToken != "" {
+		leadChat = zaloStaffChat{
+			to:  alert.Union(alertCfg.ZaloChatIDs, alertCfg.ZaloLinked, log),
+			bot: zalobot.New(alert.ZaloAPIBase, alertCfg.ZaloToken, &http.Client{}),
+		}
+	}
+	notifyCtx, stopNotify := context.WithCancel(context.Background())
+	defer stopNotify()
+	go inquiryapplication.NewInquiryNotifier(inquiryRepo, leadChat, alertMailer, alertCfg.EmailTo, appBaseURL, log).
+		Run(notifyCtx, 15*time.Second)
 	// Customer files (drawings, site photos) live in a PRIVATE bucket, separate from the
 	// public image bucket above: no public URL, staff read them through signed links.
 	var fileStore uploaddomain.FileStore
@@ -400,4 +414,16 @@ func main() {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Error("graceful shutdown failed", zap.Error(err))
 	}
+}
+
+// zaloStaffChat sends lead notifications through the alert bot.
+type zaloStaffChat struct {
+	to  alert.Recipients
+	bot *zalobot.Client
+}
+
+func (z zaloStaffChat) Recipients(ctx context.Context) ([]string, error) { return z.to(ctx) }
+
+func (z zaloStaffChat) Send(ctx context.Context, chatID, text string) error {
+	return z.bot.SendMessage(ctx, chatID, text)
 }
