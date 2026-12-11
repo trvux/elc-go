@@ -263,17 +263,20 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 	// room keeps space for the tail and the line saying how many are left out.
 	room := maxText - len([]rune(tail)) - 40
 	mail := mailhtml.Message{
+		Kind:      "Tin gộp",
+		Reason:    "bạn là người nhận tin khách mới của ELC",
 		Preheader: fmt.Sprintf("%d khách mới nữa, gộp vì quá %d tin mỗi giờ.", len(items), capPerWindow),
 		Title:     fmt.Sprintf("%d khách mới nữa cần gọi lại", len(items)),
-		Notice: &mailhtml.Notice{Tone: mailhtml.ToneWarn,
+		Notice: &mailhtml.Notice{Tone: mailhtml.ToneNeutral,
 			Text: fmt.Sprintf("Quá %d tin mỗi giờ nên gộp lại. Nếu lạ, có thể form đang bị spam.", capPerWindow)},
-		Button: &mailhtml.Button{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"},
+		Buttons: []mailhtml.Button{{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"}},
 	}
+	var rows []mailhtml.Field
 	for i, item := range items {
 		name := strings.TrimSpace(cut(item.Name, maxName))
 		when := item.CreatedAt.In(vietnam).Format("15:04")
 		if i < maxDigestRows {
-			mail.Fields = append(mail.Fields, mailhtml.Field{Label: when + " " + name, Value: item.Phone, Href: telHref(item.Phone), Mono: true})
+			rows = append(rows, mailhtml.Field{Label: when + " " + name, Value: item.Phone, Href: telHref(item.Phone), Mono: true})
 		} else if i == maxDigestRows {
 			mail.Paragraphs = append(mail.Paragraphs, fmt.Sprintf("… và %d khách khác, xem trong admin.", len(items)-i))
 		}
@@ -287,6 +290,7 @@ func (n *InquiryNotifier) digestNote(items []*domain.Notification) note {
 			b.WriteString(line)
 		}
 	}
+	mail.Tiles = [][]mailhtml.Field{rows}
 	return note{Text: b.String() + tail, Mail: mail}
 }
 
@@ -496,7 +500,9 @@ func (n *InquiryNotifier) mailOne(ctx context.Context, item *domain.Notification
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()
-	plain, page := mailhtml.Render(text.Mail)
+	msg := text.Mail
+	msg.Recipient = to
+	plain, page := mailhtml.Render(msg)
 	if err := n.mail.SendRich(sendCtx, to, notifySubject, plain, page); err != nil {
 		return err
 	}
@@ -591,10 +597,27 @@ func (n *InquiryNotifier) note(item *domain.Notification) note {
 		}
 	}
 	mail := mailhtml.Message{
+		Kind:      "Khách mới",
+		Reason:    "bạn là người nhận tin khách mới của ELC",
 		Preheader: strings.TrimSpace(item.Name + " " + item.Phone),
 		Title:     "Khách mới cần gọi lại",
-		Fields:    fields,
-		Button:    &mailhtml.Button{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"},
+		Buttons:   []mailhtml.Button{{Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries"}},
+	}
+	// Who to call and what they want first; what they wrote and when after.
+	var who, more []mailhtml.Field
+	for _, f := range fields {
+		switch f.Label {
+		case "Tên", "SĐT", "Email", "Quan tâm", "Khu vực", "Muốn liên hệ qua", "Thời gian":
+			who = append(who, f)
+		default:
+			more = append(more, f)
+		}
+	}
+	mail.Tiles = [][]mailhtml.Field{who, more}
+	// A phone that can be dialled gets the main button; the admin link goes quiet beside it.
+	if tel := telHref(item.Phone); tel != "" {
+		call := "Gọi " + strings.TrimSpace(cut(item.Name, 24))
+		mail.Buttons = []mailhtml.Button{{Label: call, URL: tel}, {Label: "Xem khách trong admin", URL: n.siteURL + "/admin/inquiries", Secondary: true}}
 	}
 	if when := urgentLabels[urgency]; when != "" {
 		mail.Notice = &mailhtml.Notice{Tone: mailhtml.ToneWarn, Text: "Khách muốn được gọi " + when + "."}
