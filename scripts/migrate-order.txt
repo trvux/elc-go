@@ -1,0 +1,31 @@
+# Thứ tự áp migration theo module, một dòng một module (elc-go#19).
+# Migration chia theo module và có khoá ngoại chéo module, nên thứ tự chữ cái không dựng được
+# database trống. `redirect` luôn cuối: nó gắn trigger lên bảng của các module khác.
+# `module@N` là bước dừng ở phiên bản N (migrate goto N), `module` là chạy hết (up). attribute và
+# product phụ thuộc vòng nhau (product/000008 cần attribute_definitions, attribute/000002..5 cần
+# product_attribute_values, product/000014 cần dữ liệu của attribute/000005), nên tách đôi.
+# Mỗi module phải có một dòng `module` (không @) cuối cùng.
+# Thêm module mới: thêm một dòng ở đúng chỗ phụ thuộc. Module thiếu ở đây thì mọi script báo lỗi.
+auth
+branch
+brand
+contact
+event
+faq
+group
+hp-page
+page
+settings
+category
+news
+project-type
+service
+attribute@1
+product@8
+attribute
+product
+recently-viewed
+project
+review
+inquiry
+redirect
