@@ -1,0 +1,133 @@
+//go:build integration
+
+// Run: DATABASE_URL=... go test -tags integration ./internal/search/infrastructure/
+package infrastructure
+
+import (
+	"context"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	search "github.com/trvux/elc-go/internal/search/domain"
+)
+
+// One rolled-back transaction. Every row carries "zzq" so real content never matches.
+func TestFindersReturnOnlyPublishedWithLedgerPath(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal("connect failed")
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := func(sql string, args ...any) (out string) {
+		t.Helper()
+		if err := tx.QueryRow(ctx, sql+" RETURNING id::text", args...).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	titles := func(hits []search.Hit) []string {
+		var out []string
+		for _, h := range hits {
+			out = append(out, h.Title)
+		}
+		slices.Sort(out)
+		return out
+	}
+	find := func(f search.Finder, q string) []search.Hit {
+		t.Helper()
+		hits, err := f.Find(ctx, q, search.PerKind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hits
+	}
+
+	cat := id(`INSERT INTO categories (name, slug) VALUES ('Zzq Danh mục','zzq-cat')`)
+	brand := id(`INSERT INTO brands (name, slug) VALUES ('Zzq Hãng','zzq-brand')`)
+	product := func(slug, name, status string) string {
+		return id(`INSERT INTO products (name, slug, category_id, brand_id, status)
+			VALUES ($1,$2,$3,$4,$5::product_status)`, name, slug, cat, brand, status)
+	}
+	live := product("zzq-fcnq18mv1", "Zzq FCNQ18MV1 âm trần", "published")
+	product("zzq-draft", "Zzq nháp FCNQ18MV1", "draft")
+	product("zzq-gone", "Zzq xoá FCNQ18MV1", "published")
+	exec(`UPDATE products SET deleted_at = now() WHERE slug = 'zzq-gone'`)
+
+	pf := NewProductFinder(tx)
+	hits := find(pf, "FCNQ18MV1")
+	if len(hits) != 1 || hits[0].ID != live {
+		t.Fatalf("product: want only the published one, got %#v", hits)
+	}
+	if hits[0].Path != "/san-pham/zzq-fcnq18mv1" {
+		t.Errorf("product path %q is not the ledger path", hits[0].Path)
+	}
+	if hits[0].Meta == nil || *hits[0].Meta != "Zzq Hãng · Zzq Danh mục" {
+		t.Errorf("product meta = %v, want hãng · danh mục", hits[0].Meta)
+	}
+
+	// Path comes from the ledger, not from the slug: point the row elsewhere.
+	exec(`UPDATE urls SET path = '/san-pham/zzq-ledger' WHERE entity_table = 'products' AND entity_id = $1 AND status = 'live'`, live)
+	if hits := find(pf, "FCNQ18MV1"); len(hits) != 1 || hits[0].Path != "/san-pham/zzq-ledger" {
+		t.Fatalf("product path must come from urls, got %#v", hits)
+	}
+	// No live ledger row, no hit.
+	exec(`UPDATE urls SET status = 'draft' WHERE entity_table = 'products' AND entity_id = $1`, live)
+	if hits := find(pf, "FCNQ18MV1"); len(hits) != 0 {
+		t.Fatalf("product without a live ledger row must not be returned: %#v", hits)
+	}
+
+	ptype := id(`INSERT INTO project_type (name, slug) VALUES ('Zzq Văn phòng','zzq-type')`)
+	exec(`INSERT INTO projects (title, slug, project_type_id, province, is_published, client_name)
+		VALUES ('Zzq Công ty Alpha', 'zzq-pub', $1, 'Đà Nẵng', true, 'Công ty Alpha'),
+		       ('Zzq Công ty Beta nháp', 'zzq-draft-p', $1, 'Huế', false, 'Beta'),
+		       ('Zzq Công ty Gamma xoá', 'zzq-del-p', $1, 'Huế', true, 'Gamma')`, ptype)
+	exec(`UPDATE projects SET deleted_at = now() WHERE slug = 'zzq-del-p'`)
+	ph := find(NewProjectFinder(tx), "zzq công ty")
+	if got := titles(ph); !slices.Equal(got, []string{"Zzq Công ty Alpha"}) {
+		t.Fatalf("project titles = %v, want only the published one", got)
+	}
+	if ph[0].Meta == nil || *ph[0].Meta != "Zzq Văn phòng · Đà Nẵng" || ph[0].Path != "/du-an/zzq-pub" {
+		t.Errorf("project meta/path = %v / %q", ph[0].Meta, ph[0].Path)
+	}
+	// Accent-insensitive.
+	if got := find(NewProjectFinder(tx), "zzq cong ty alpha"); len(got) != 1 {
+		t.Errorf("unaccented query found %d projects, want 1", len(got))
+	}
+
+	exec(`INSERT INTO services (title, slug, is_published) VALUES ('Zzq Bảo trì', 'zzq-svc', true), ('Zzq Bảo trì nháp', 'zzq-svc-d', false)`)
+	if got := titles(find(NewServiceFinder(tx), "zzq bảo trì")); !slices.Equal(got, []string{"Zzq Bảo trì"}) {
+		t.Errorf("service titles = %v", got)
+	}
+	exec(`INSERT INTO news (title, slug, is_published) VALUES ('Zzq Tin mới', 'zzq-news', true), ('Zzq Tin nháp', 'zzq-news-d', false)`)
+	if got := titles(find(NewNewsFinder(tx), "zzq tin")); !slices.Equal(got, []string{"Zzq Tin mới"}) {
+		t.Errorf("news titles = %v", got)
+	}
+
+	// LIKE characters in the query are literal.
+	if got := find(NewNewsFinder(tx), "z%q"); len(got) != 0 {
+		t.Errorf("%% must not act as a wildcard, got %v", titles(got))
+	}
+	// The limit is honoured.
+	for _, s := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+		exec(`INSERT INTO news (title, slug, is_published) VALUES ($1, $2, true)`, "Zzq Nhiều "+s, "zzq-many-"+s)
+	}
+	if got := find(NewNewsFinder(tx), "zzq nhiều"); len(got) != search.PerKind {
+		t.Errorf("limit: got %d, want %d", len(got), search.PerKind)
+	}
+}

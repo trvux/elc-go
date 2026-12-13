@@ -214,3 +214,15 @@ func searchWordCondition(w string, n int, args []any) (string, []any) {
 	}
 	return cond, args
 }
+
+// SearchPublishedIDs is the public search box: IDs of published products whose
+// name, model code, category or brand has every word of text. Same matching as
+// the product list, so the header and the catalog agree.
+func SearchPublishedIDs(ctx context.Context, q searchQuerier, text string) ([]string, error) {
+	published := domain.ProductStatusPublished
+	f, err := resolveSearch(ctx, q, domain.ProductFilter{Search: text, Status: &published})
+	if err != nil {
+		return nil, err
+	}
+	return f.SearchIDs, nil
+}
