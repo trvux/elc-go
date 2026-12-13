@@ -2,7 +2,10 @@
 // kind, each with the path the url ledger gives it.
 package search
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 type Kind string
 
@@ -21,6 +24,12 @@ const PerKind = 5
 
 // MinQueryRunes is the shortest query that is searched; shorter ones return nothing.
 const MinQueryRunes = 2
+
+// MaxQueryRunes cuts a longer query: nobody types more, and a pasted page would only cost CPU.
+const MaxQueryRunes = 100
+
+// Timeout is how long one kind may take. A kind that is slower is dropped like a failing one.
+const Timeout = 3 * time.Second
 
 // Hit is one result row. Path comes from the `urls` table, never built from a slug.
 type Hit struct {

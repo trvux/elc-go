@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"go.uber.org/zap"
@@ -14,6 +15,7 @@ import (
 type Service struct {
 	finders []search.Finder
 	log     *zap.Logger
+	timeout time.Duration
 }
 
 // New takes the finders in the order their results are returned. A nil log is fine.
@@ -21,7 +23,7 @@ func New(log *zap.Logger, finders ...search.Finder) *Service {
 	if log == nil {
 		log = zap.NewNop()
 	}
-	return &Service{finders: finders, log: log}
+	return &Service{finders: finders, log: log, timeout: search.Timeout}
 }
 
 // Search runs every finder at once. A finder that fails is logged and left out,
@@ -32,6 +34,9 @@ func (s *Service) Search(ctx context.Context, q string) []search.Hit {
 	if utf8.RuneCountInString(q) < search.MinQueryRunes {
 		return out
 	}
+	if r := []rune(q); len(r) > search.MaxQueryRunes {
+		q = strings.TrimSpace(string(r[:search.MaxQueryRunes]))
+	}
 
 	results := make([][]search.Hit, len(s.finders))
 	var wg sync.WaitGroup
@@ -39,7 +44,9 @@ func (s *Service) Search(ctx context.Context, q string) []search.Hit {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			hits, err := f.Find(ctx, q, search.PerKind)
+			kindCtx, cancel := context.WithTimeout(ctx, s.timeout)
+			defer cancel()
+			hits, err := f.Find(kindCtx, q, search.PerKind)
 			if err != nil {
 				s.log.Warn("public search: kind skipped", zap.String("kind", string(f.Kind())), zap.Error(err))
 				return

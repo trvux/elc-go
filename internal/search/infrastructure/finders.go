@@ -56,9 +56,10 @@ SELECT p.id::text, p.name,
        NULLIF(concat_ws(' · ', NULLIF(br.name, ''), NULLIF(c.name, '')), ''),
        u.path
 FROM products p
-JOIN urls u ON u.entity_table = 'products' AND u.entity_id = p.id AND u.status = 'live'
-LEFT JOIN brands br ON br.id = p.brand_id
-LEFT JOIN categories c ON c.id = p.category_id
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'products' AND entity_id = p.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
+LEFT JOIN brands br ON br.id = p.brand_id AND br.deleted_at IS NULL
+LEFT JOIN categories c ON c.id = p.category_id AND c.deleted_at IS NULL AND c.is_hidden IS NOT TRUE
 WHERE p.id = ANY($1::uuid[]) AND p.deleted_at IS NULL AND p.status = 'published'
 ORDER BY p.name, p.id
 LIMIT $2`, ids, limit)
@@ -96,7 +97,8 @@ SELECT x.id::text, x.title,
        NULLIF(concat_ws(' · ', NULLIF(pt.name, ''), NULLIF(x.province, '')), ''),
        u.path
 FROM projects x
-JOIN urls u ON u.entity_table = 'projects' AND u.entity_id = x.id AND u.status = 'live'
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'projects' AND entity_id = x.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
 LEFT JOIN project_type pt ON pt.id = x.project_type_id
 WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE AND ` + titleMatch + `
 ORDER BY x.is_featured DESC NULLS LAST, x.title, x.id
@@ -107,7 +109,8 @@ func NewServiceFinder(pool querier) *titleFinder {
 	return &titleFinder{pool: pool, kind: search.KindService, query: `
 SELECT x.id::text, x.title, NULL::text, u.path
 FROM services x
-JOIN urls u ON u.entity_table = 'services' AND u.entity_id = x.id AND u.status = 'live'
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'services' AND entity_id = x.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
 WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE AND ` + titleMatch + `
 ORDER BY x.title, x.id
 LIMIT $2`}
@@ -117,7 +120,8 @@ func NewNewsFinder(pool querier) *titleFinder {
 	return &titleFinder{pool: pool, kind: search.KindNews, query: `
 SELECT x.id::text, x.title, NULL::text, u.path
 FROM news x
-JOIN urls u ON u.entity_table = 'news' AND u.entity_id = x.id AND u.status = 'live'
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'news' AND entity_id = x.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
 WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE AND ` + titleMatch + `
 ORDER BY x.created_at DESC NULLS LAST, x.id
 LIMIT $2`}
@@ -148,7 +152,8 @@ SELECT x.id::text, x.name,
        NULLIF(concat_ws(', ', NULLIF(x.address, ''), NULLIF(x.ward_name, ''), NULLIF(x.province_name, '')), ''),
        u.path
 FROM branches x
-JOIN urls u ON u.entity_table = 'branches' AND u.entity_id = x.id AND u.status = 'live'
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'branches' AND entity_id = x.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
 WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE
   AND immutable_unaccent(concat_ws(' ', x.name, x.address, x.ward_name, x.province_name))
       ILIKE ALL (ARRAY(SELECT immutable_unaccent(p) FROM unnest($1::text[]) AS p))
@@ -165,7 +170,8 @@ func NewPageFinder(pool querier) *titleFinder {
 	return &titleFinder{pool: pool, kind: search.KindPage, query: `
 SELECT x.id::text, x.title, NULL::text, u.path
 FROM pages x
-JOIN urls u ON u.entity_table = 'pages' AND u.entity_id = x.id AND u.status = 'live'
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'pages' AND entity_id = x.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
 WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE AND ` + titleMatch + `
 ORDER BY x.title, x.id
 LIMIT $2`}
@@ -177,8 +183,9 @@ func NewCategoryFinder(pool querier) *titleFinder {
 	return &titleFinder{pool: pool, kind: search.KindCategory, query: `
 SELECT x.id::text, x.name, NULLIF(g.name, ''), u.path
 FROM categories x
-JOIN urls u ON u.entity_table = 'categories' AND u.entity_id = x.id AND u.status = 'live'
-LEFT JOIN group_categories g ON g.id = x.group_id
+JOIN LATERAL (SELECT path FROM urls WHERE entity_table = 'categories' AND entity_id = x.id AND status = 'live'
+           ORDER BY path LIMIT 1) u ON true
+LEFT JOIN group_categories g ON g.id = x.group_id AND g.deleted_at IS NULL AND g.is_hidden IS NOT TRUE
 WHERE x.deleted_at IS NULL AND x.is_hidden IS NOT TRUE
   AND EXISTS (SELECT 1 FROM products p WHERE p.category_id = x.id AND p.status = 'published' AND p.deleted_at IS NULL)
   AND immutable_unaccent(x.name) ILIKE immutable_unaccent($1)
