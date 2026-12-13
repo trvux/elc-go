@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -225,5 +226,149 @@ func TestBranchPageCategoryFinders(t *testing.T) {
 	}
 	if cats[0].Meta == nil || *cats[0].Meta != "Zzq Nhóm" {
 		t.Errorf("category meta = %v, want group name", cats[0].Meta)
+	}
+}
+
+// hardeningFixture is one rolled-back transaction holding one published item of
+// every kind, all named "Zzq ...".
+func hardeningFixture(t *testing.T) (context.Context, pgx.Tx, func(string, ...any)) {
+	t.Helper()
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal("connect failed")
+	}
+	t.Cleanup(func() { conn.Close(ctx) })
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tx.Rollback(ctx) }) //nolint:errcheck
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO group_categories (name, slug) VALUES ('Zzq Nhóm','zzq-grp')`)
+	exec(`INSERT INTO categories (name, slug, group_id) SELECT 'Zzq Danh mục','zzq-cat', id FROM group_categories WHERE slug='zzq-grp'`)
+	exec(`INSERT INTO brands (name, slug) VALUES ('Zzq Hãng','zzq-brand')`)
+	exec(`INSERT INTO products (name, slug, category_id, brand_id, status)
+		SELECT 'Zzq Máy', 'zzq-may', c.id, b.id, 'published' FROM categories c, brands b WHERE c.slug='zzq-cat' AND b.slug='zzq-brand'`)
+	exec(`INSERT INTO project_type (name, slug) VALUES ('Zzq Loại','zzq-type')`)
+	exec(`INSERT INTO projects (title, slug, is_published) VALUES ('Zzq Dự án','zzq-proj', true)`)
+	exec(`INSERT INTO services (title, slug, is_published) VALUES ('Zzq Dịch vụ','zzq-svc', true)`)
+	exec(`INSERT INTO news (title, slug, is_published) VALUES ('Zzq Tin','zzq-news', true)`)
+	exec(`INSERT INTO pages (title, slug, is_published) VALUES ('Zzq Trang','zzq-page', true)`)
+	exec(`INSERT INTO branches (name, slug, address, province_name, is_published, phone, email, maps_url, maps_embed, description)
+		VALUES ('Zzq Chi nhánh','zzq-branch','1 Phố','Zzq Tỉnh',true,'0','a@b.c','u','e','{}'::jsonb)`)
+	return ctx, tx, exec
+}
+
+type kindCase struct {
+	table, slug string
+	finder      func(querier) search.Finder
+	query       string
+}
+
+var allKinds = []kindCase{
+	{"products", "zzq-may", func(q querier) search.Finder { return NewProductFinder(q) }, "zzq máy"},
+	{"projects", "zzq-proj", func(q querier) search.Finder { return NewProjectFinder(q) }, "zzq dự án"},
+	{"services", "zzq-svc", func(q querier) search.Finder { return NewServiceFinder(q) }, "zzq dịch vụ"},
+	{"news", "zzq-news", func(q querier) search.Finder { return NewNewsFinder(q) }, "zzq tin"},
+	{"branches", "zzq-branch", func(q querier) search.Finder { return NewBranchFinder(q) }, "zzq chi nhánh"},
+	{"pages", "zzq-page", func(q querier) search.Finder { return NewPageFinder(q) }, "zzq trang"},
+	{"categories", "zzq-cat", func(q querier) search.Finder { return NewCategoryFinder(q) }, "zzq danh mục"},
+}
+
+func TestEveryKindNeedsALiveLedgerRow(t *testing.T) {
+	ctx, tx, exec := hardeningFixture(t)
+	for _, k := range allKinds {
+		hits, err := k.finder(tx).Find(ctx, k.query, search.PerKind)
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("%s: before: %v %#v", k.table, err, hits)
+		}
+		exec(`UPDATE urls SET status = 'draft' WHERE entity_table = $1 AND entity_id = $2::uuid`, k.table, hits[0].ID)
+		hits, err = k.finder(tx).Find(ctx, k.query, search.PerKind)
+		if err != nil || len(hits) != 0 {
+			t.Errorf("%s: a row whose ledger entry is not live was returned: %v %#v", k.table, err, hits)
+		}
+	}
+}
+
+func TestTwoLiveLedgerRowsGiveOneHit(t *testing.T) {
+	ctx, tx, exec := hardeningFixture(t)
+	for i, k := range allKinds {
+		hits, err := k.finder(tx).Find(ctx, k.query, search.PerKind)
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("%s: before: %v %#v", k.table, err, hits)
+		}
+		first := hits[0].Path
+		exec(`INSERT INTO urls (path, status, entity_table, entity_id) VALUES ($1, 'live', $2, $3::uuid)`,
+			"/zzq-second-"+strconv.Itoa(i), k.table, hits[0].ID)
+		hits, err = k.finder(tx).Find(ctx, k.query, search.PerKind)
+		if err != nil || len(hits) != 1 {
+			t.Errorf("%s: want one hit for one entity, got %d: %v", k.table, len(hits), err)
+			continue
+		}
+		if hits[0].Path != first && hits[0].Path > first {
+			t.Errorf("%s: path %q is not stable (first was %q)", k.table, hits[0].Path, first)
+		}
+	}
+}
+
+func TestLikeCharactersAreLiteral(t *testing.T) {
+	ctx, tx, _ := hardeningFixture(t)
+	for _, k := range allKinds {
+		for _, q := range []string{"%%", "__", "zzq%", "z_q"} {
+			if k.table == "products" && q == "zzq%" {
+				continue // product search drops punctuation like /products does; it is not a wildcard
+			}
+			hits, err := k.finder(tx).Find(ctx, q, search.PerKind)
+			if err != nil || len(hits) != 0 {
+				t.Errorf("%s q=%q: want nothing, got %v %#v", k.table, q, err, hits)
+			}
+		}
+	}
+}
+
+func TestProductMetaLeavesOutHiddenCategoryAndDeletedBrand(t *testing.T) {
+	ctx, tx, exec := hardeningFixture(t)
+	meta := func() *string {
+		t.Helper()
+		hits, err := NewProductFinder(tx).Find(ctx, "zzq máy", search.PerKind)
+		if err != nil || len(hits) != 1 {
+			t.Fatalf("product must still be found: %v %#v", err, hits)
+		}
+		return hits[0].Meta
+	}
+	if m := meta(); m == nil || *m != "Zzq Hãng · Zzq Danh mục" {
+		t.Fatalf("meta = %v", m)
+	}
+	exec(`UPDATE categories SET is_hidden = true WHERE slug = 'zzq-cat'`)
+	if m := meta(); m == nil || *m != "Zzq Hãng" {
+		t.Errorf("hidden category leaked into meta: %v", m)
+	}
+	exec(`UPDATE categories SET is_hidden = false, deleted_at = now() WHERE slug = 'zzq-cat'`)
+	if m := meta(); m == nil || *m != "Zzq Hãng" {
+		t.Errorf("deleted category leaked into meta: %v", m)
+	}
+	exec(`UPDATE categories SET deleted_at = NULL WHERE slug = 'zzq-cat'`)
+	exec(`UPDATE brands SET deleted_at = now() WHERE slug = 'zzq-brand'`)
+	if m := meta(); m == nil || *m != "Zzq Danh mục" {
+		t.Errorf("deleted brand leaked into meta: %v", m)
+	}
+	exec(`UPDATE categories SET is_hidden = true WHERE slug = 'zzq-cat'`)
+	if m := meta(); m != nil {
+		t.Errorf("meta should be absent, got %q", *m)
+	}
+}
+
+func TestCategoryMetaLeavesOutHiddenGroup(t *testing.T) {
+	ctx, tx, exec := hardeningFixture(t)
+	exec(`UPDATE group_categories SET is_hidden = true WHERE slug = 'zzq-grp'`)
+	hits, err := NewCategoryFinder(tx).Find(ctx, "zzq danh mục", search.PerKind)
+	if err != nil || len(hits) != 1 || hits[0].Meta != nil {
+		t.Errorf("hidden group name leaked: %v %#v", err, hits)
 	}
 }

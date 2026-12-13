@@ -3,7 +3,10 @@ package application
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	search "github.com/trvux/elc-go/internal/search/domain"
 )
@@ -73,5 +76,56 @@ func TestResultsKeepFinderOrderAndLimitAtFive(t *testing.T) {
 	}
 	if got[0].Kind != search.KindProduct || got[1].Kind != search.KindProject {
 		t.Errorf("order not kept: %#v", got)
+	}
+}
+
+// blockingFinder waits for its context, like a query that hangs.
+type blockingFinder struct{ kind search.Kind }
+
+func (b blockingFinder) Kind() search.Kind { return b.kind }
+func (b blockingFinder) Find(ctx context.Context, _ string, _ int) ([]search.Hit, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestSlowKindIsDroppedAfterTimeout(t *testing.T) {
+	ok := &fakeFinder{kind: search.KindProduct, hits: []search.Hit{hit(search.KindProduct, "p1")}}
+	svc := New(nil, ok, blockingFinder{kind: search.KindNews})
+	svc.timeout = 50 * time.Millisecond
+	start := time.Now()
+	got := svc.Search(context.Background(), "daikin")
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("search waited %v for a hung kind", time.Since(start))
+	}
+	if len(got) != 1 || got[0].ID != "p1" {
+		t.Fatalf("want only the fast kind, got %#v", got)
+	}
+}
+
+func TestCancelledRequestReturnsEmptyList(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got := New(nil, blockingFinder{kind: search.KindNews}).Search(ctx, "daikin")
+	if got == nil || len(got) != 0 {
+		t.Fatalf("want empty non-nil, got %#v", got)
+	}
+}
+
+type recordingFinder struct{ q string }
+
+func (*recordingFinder) Kind() search.Kind { return search.KindProduct }
+func (r *recordingFinder) Find(_ context.Context, q string, _ int) ([]search.Hit, error) {
+	r.q = q
+	return nil, nil
+}
+
+func TestLongQueryIsCutAt100Runes(t *testing.T) {
+	r := &recordingFinder{}
+	New(nil, r).Search(context.Background(), strings.Repeat("đ", 500))
+	if n := utf8.RuneCountInString(r.q); n != search.MaxQueryRunes {
+		t.Fatalf("finder got %d runes, want %d", n, search.MaxQueryRunes)
+	}
+	if !utf8.ValidString(r.q) {
+		t.Fatal("cut in the middle of a character")
 	}
 }
