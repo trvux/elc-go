@@ -7,10 +7,13 @@ import "context"
 type Kind string
 
 const (
-	KindProduct Kind = "product"
-	KindProject Kind = "project"
-	KindService Kind = "service"
-	KindNews    Kind = "news"
+	KindProduct  Kind = "product"
+	KindProject  Kind = "project"
+	KindService  Kind = "service"
+	KindNews     Kind = "news"
+	KindBranch   Kind = "branch"
+	KindPage     Kind = "page"
+	KindCategory Kind = "category"
 )
 
 // PerKind is how many hits one kind may return.

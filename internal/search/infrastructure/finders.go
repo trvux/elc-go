@@ -122,3 +122,66 @@ WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE AND ` + titleMatch + 
 ORDER BY x.created_at DESC NULLS LAST, x.id
 LIMIT $2`}
 }
+
+// BranchFinder finds a branch by what a shopper types: province, ward, street
+// or the branch name. Every word has to match somewhere in those fields, so
+// "da nang linh" finds the Đà Nẵng branch on Nguyễn Văn Linh.
+type BranchFinder struct{ pool querier }
+
+func NewBranchFinder(pool querier) *BranchFinder { return &BranchFinder{pool} }
+func (*BranchFinder) Kind() search.Kind          { return search.KindBranch }
+
+// maxWords keeps a pasted paragraph from becoming a huge condition.
+const maxWords = 6
+
+func (f *BranchFinder) Find(ctx context.Context, q string, limit int) ([]search.Hit, error) {
+	words := strings.Fields(q)
+	if len(words) > maxWords {
+		words = words[:maxWords]
+	}
+	patterns := make([]string, len(words))
+	for i, w := range words {
+		patterns[i] = likePattern(w)
+	}
+	rows, err := f.pool.Query(ctx, `
+SELECT x.id::text, x.name,
+       NULLIF(concat_ws(', ', NULLIF(x.address, ''), NULLIF(x.ward_name, ''), NULLIF(x.province_name, '')), ''),
+       u.path
+FROM branches x
+JOIN urls u ON u.entity_table = 'branches' AND u.entity_id = x.id AND u.status = 'live'
+WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE
+  AND immutable_unaccent(concat_ws(' ', x.name, x.address, x.ward_name, x.province_name))
+      ILIKE ALL (ARRAY(SELECT immutable_unaccent(p) FROM unnest($1::text[]) AS p))
+ORDER BY x.name, x.id
+LIMIT $2`, patterns, limit)
+	if err != nil {
+		return nil, fmt.Errorf("search branch: %w", err)
+	}
+	return scanHits(rows, search.KindBranch)
+}
+
+// NewPageFinder finds the static information pages (policies, about, contact).
+func NewPageFinder(pool querier) *titleFinder {
+	return &titleFinder{pool: pool, kind: search.KindPage, query: `
+SELECT x.id::text, x.title, NULL::text, u.path
+FROM pages x
+JOIN urls u ON u.entity_table = 'pages' AND u.entity_id = x.id AND u.status = 'live'
+WHERE x.deleted_at IS NULL AND x.is_published IS NOT FALSE AND ` + titleMatch + `
+ORDER BY x.title, x.id
+LIMIT $2`}
+}
+
+// NewCategoryFinder follows the sitemap's rule for a category page: not hidden,
+// not deleted, at least one published product. Meta is the group's name.
+func NewCategoryFinder(pool querier) *titleFinder {
+	return &titleFinder{pool: pool, kind: search.KindCategory, query: `
+SELECT x.id::text, x.name, NULLIF(g.name, ''), u.path
+FROM categories x
+JOIN urls u ON u.entity_table = 'categories' AND u.entity_id = x.id AND u.status = 'live'
+LEFT JOIN group_categories g ON g.id = x.group_id
+WHERE x.deleted_at IS NULL AND x.is_hidden IS NOT TRUE
+  AND EXISTS (SELECT 1 FROM products p WHERE p.category_id = x.id AND p.status = 'published' AND p.deleted_at IS NULL)
+  AND immutable_unaccent(x.name) ILIKE immutable_unaccent($1)
+ORDER BY x.is_featured DESC, x.order_index, x.name, x.id
+LIMIT $2`}
+}

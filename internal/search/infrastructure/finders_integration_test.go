@@ -131,3 +131,99 @@ func TestFindersReturnOnlyPublishedWithLedgerPath(t *testing.T) {
 		t.Errorf("limit: got %d, want %d", len(got), search.PerKind)
 	}
 }
+
+func TestBranchPageCategoryFinders(t *testing.T) {
+	ctx := context.Background()
+	conn, err := pgx.Connect(ctx, os.Getenv("DATABASE_URL"))
+	if err != nil {
+		t.Fatal("connect failed")
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := tx.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	find := func(f search.Finder, q string) []search.Hit {
+		t.Helper()
+		hits, err := f.Find(ctx, q, search.PerKind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hits
+	}
+	names := func(hits []search.Hit) []string {
+		var out []string
+		for _, h := range hits {
+			out = append(out, h.Title)
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	// Branches: found by name, address, ward or province; every word must match.
+	branch := func(name, slug, address, province, ward string, published bool) {
+		exec(`INSERT INTO branches (name, slug, address, province_name, ward_name, is_published,
+			phone, email, maps_url, maps_embed, description)
+			VALUES ($1,$2,$3,$4,$5,$6,'0','a@b.c','u','e','{}'::jsonb)`, name, slug, address, province, ward, published)
+	}
+	branch("Zzq Chi nhánh Đà Nẵng", "zzq-dn", "12 Nguyễn Văn Linh", "Thành phố Đà Nẵng", "Hải Châu", true)
+	branch("Zzq Chi nhánh Huế", "zzq-hue", "5 Lê Lợi", "Thành phố Huế", "Phú Hội", true)
+	branch("Zzq Chi nhánh nháp Đà Nẵng", "zzq-dn-d", "1 Nháp", "Thành phố Đà Nẵng", "", false)
+	branch("Zzq Chi nhánh xoá Đà Nẵng", "zzq-dn-x", "2 Xoá", "Thành phố Đà Nẵng", "", true)
+	exec(`UPDATE branches SET deleted_at = now() WHERE slug = 'zzq-dn-x'`)
+	bf := NewBranchFinder(tx)
+	if got := names(find(bf, "da nang zzq")); !slices.Equal(got, []string{"Zzq Chi nhánh Đà Nẵng"}) {
+		t.Errorf("branch by province = %v", got)
+	}
+	if got := find(bf, "nguyễn văn linh zzq"); len(got) != 1 || got[0].Path != "/thong-tin/zzq-dn" {
+		t.Errorf("branch by address = %#v", got)
+	}
+	if h := find(bf, "hải châu zzq"); len(h) != 1 || h[0].Meta == nil || *h[0].Meta != "12 Nguyễn Văn Linh, Hải Châu, Thành phố Đà Nẵng" {
+		t.Errorf("branch meta = %#v", h)
+	}
+	if got := find(bf, "huế đà nẵng zzq"); len(got) != 0 {
+		t.Errorf("all words must match, got %v", names(got))
+	}
+
+	// Pages: static info pages, by title.
+	exec(`INSERT INTO pages (title, slug, is_published) VALUES
+		('Zzq Chính sách bảo hành', 'zzq-bao-hanh', true), ('Zzq Chính sách nháp', 'zzq-nhap', false)`)
+	pg := find(NewPageFinder(tx), "zzq chính sách")
+	if len(pg) != 1 || pg[0].Title != "Zzq Chính sách bảo hành" || pg[0].Path != "/zzq-bao-hanh" || pg[0].Meta != nil {
+		t.Errorf("pages = %#v", pg)
+	}
+
+	// Categories: not hidden, not deleted, and with a published product (the
+	// sitemap's own rule, so search never offers a page the site leaves out).
+	var group, brand string
+	if err := tx.QueryRow(ctx, `INSERT INTO group_categories (name, slug) VALUES ('Zzq Nhóm','zzq-grp') RETURNING id::text`).Scan(&group); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(ctx, `INSERT INTO brands (name, slug) VALUES ('Zzq Hãng','zzq-b') RETURNING id::text`).Scan(&brand); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO categories (name, slug, group_id, is_hidden) VALUES
+		('Zzq Máy lạnh âm trần', 'zzq-am-tran', $1, false),
+		('Zzq Máy lạnh ẩn', 'zzq-an', $1, true),
+		('Zzq Máy lạnh trống', 'zzq-trong', $1, false),
+		('Zzq Máy lạnh xoá', 'zzq-xoa', $1, false)`, group)
+	exec(`UPDATE categories SET deleted_at = now() WHERE slug = 'zzq-xoa'`)
+	for _, slug := range []string{"zzq-am-tran", "zzq-an", "zzq-xoa"} {
+		exec(`INSERT INTO products (name, slug, category_id, brand_id, status)
+			SELECT 'Zzq sp ' || $1, 'zzq-sp-' || $1, id, $2, 'published' FROM categories WHERE slug = $1`, slug, brand)
+	}
+	cats := find(NewCategoryFinder(tx), "zzq máy lạnh")
+	if len(cats) != 1 || cats[0].Title != "Zzq Máy lạnh âm trần" || cats[0].Path != "/san-pham/zzq-am-tran" {
+		t.Fatalf("categories = %#v", cats)
+	}
+	if cats[0].Meta == nil || *cats[0].Meta != "Zzq Nhóm" {
+		t.Errorf("category meta = %v, want group name", cats[0].Meta)
+	}
+}

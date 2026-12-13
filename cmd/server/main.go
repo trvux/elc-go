@@ -314,13 +314,16 @@ func main() {
 	redirectpresentation.RegisterURLRoutes(router, redirectpresentation.NewURLHandler(redirectRepo), tokenIssuer)
 	redirectpresentation.RegisterSitemapRoutes(router, redirectpresentation.NewSitemapHandler(redirectRepo))
 
-	// Public header search: published products, projects, services and news,
+	// Public header search: published products, projects, services, news, branches, pages and categories,
 	// each with the path from the urls ledger. A kind that errors is skipped.
 	searchpresentation.RegisterRoutes(router, searchpresentation.NewHandler(searchapp.New(log,
 		searchinfra.NewProductFinder(pool),
 		searchinfra.NewProjectFinder(pool),
 		searchinfra.NewServiceFinder(pool),
 		searchinfra.NewNewsFinder(pool),
+		searchinfra.NewBranchFinder(pool),
+		searchinfra.NewPageFinder(pool),
+		searchinfra.NewCategoryFinder(pool),
 	)))
 	redirectpresentation.RegisterLiveEntityRoutes(router, redirectpresentation.NewLiveEntityHandler(redirectRepo))
 	routingFeed := redirectapplication.NewRoutingFeed(redirectRepo, redirectinfra.NewListener(os.Getenv("DATABASE_URL")),
