@@ -65,6 +65,9 @@ import (
 	reviewapplication "github.com/trvux/elc-go/internal/review/application"
 	reviewinfra "github.com/trvux/elc-go/internal/review/infrastructure"
 	reviewpresentation "github.com/trvux/elc-go/internal/review/presentation"
+	searchapp "github.com/trvux/elc-go/internal/search/application"
+	searchinfra "github.com/trvux/elc-go/internal/search/infrastructure"
+	searchpresentation "github.com/trvux/elc-go/internal/search/presentation"
 	serviceinfra "github.com/trvux/elc-go/internal/service/infrastructure"
 	servicepresentation "github.com/trvux/elc-go/internal/service/presentation"
 	uploaddomain "github.com/trvux/elc-go/internal/upload/domain"
@@ -310,6 +313,18 @@ func main() {
 	redirectpresentation.RegisterRoutes(router, redirectHandler, tokenIssuer)
 	redirectpresentation.RegisterURLRoutes(router, redirectpresentation.NewURLHandler(redirectRepo), tokenIssuer)
 	redirectpresentation.RegisterSitemapRoutes(router, redirectpresentation.NewSitemapHandler(redirectRepo))
+
+	// Public header search: published products, projects, services, news, branches, pages and categories,
+	// each with the path from the urls ledger. A kind that errors is skipped.
+	searchpresentation.RegisterRoutes(router, searchpresentation.NewHandler(searchapp.New(log,
+		searchinfra.NewProductFinder(pool),
+		searchinfra.NewProjectFinder(pool),
+		searchinfra.NewServiceFinder(pool),
+		searchinfra.NewNewsFinder(pool),
+		searchinfra.NewBranchFinder(pool),
+		searchinfra.NewPageFinder(pool),
+		searchinfra.NewCategoryFinder(pool),
+	)))
 	redirectpresentation.RegisterLiveEntityRoutes(router, redirectpresentation.NewLiveEntityHandler(redirectRepo))
 	routingFeed := redirectapplication.NewRoutingFeed(redirectRepo, redirectinfra.NewListener(os.Getenv("DATABASE_URL")),
 		2*time.Second, func(err error) { log.Warn("routing feed", zap.Error(err)) })

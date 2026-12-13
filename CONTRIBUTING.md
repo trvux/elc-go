@@ -32,7 +32,7 @@ Dùng chung cho `elc-go` và `elc-temp`. Mỗi issue có **một type**, **ít n
 
 | Label | Module hiện có |
 |---|---|
-| `area:catalog` | product, brand, category, group, attribute, attribute-definition, project-type, product-line, catalog |
+| `area:catalog` | product, brand, category, group, attribute, attribute-definition, project-type, product-line, catalog, search |
 | `area:content` | news, page, hp-page, faq, contact, branch, service, project, review, contentvar |
 | `area:leads` | inquiry, event, adsconversion, recently-viewed |
 | `area:seo` | redirect, urls; cả sitemap, llms.txt, `platform/seo` |
