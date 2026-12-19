@@ -11,12 +11,12 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	attributedomain "github.com/trvux/elc-go/internal/attribute/domain"
-	authdomain "github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/product/application"
-	"github.com/trvux/elc-go/internal/product/domain"
+	attributedomain "github.com/u-huey/elc-go/internal/attribute/domain"
+	authdomain "github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/product/application"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 type ProductHandler struct {

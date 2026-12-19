@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // Everything runs in one transaction that is rolled back. Every row carries the

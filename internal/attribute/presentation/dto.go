@@ -3,7 +3,7 @@ package presentation
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/attribute/domain"
 )
 
 type attributeDefinitionResponse struct {

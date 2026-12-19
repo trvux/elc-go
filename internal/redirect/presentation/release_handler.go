@@ -10,10 +10,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/redirect/application"
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/redirect/application"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 // Routing 1.7 (elc-temp#70): the draft, its preview and publish, versions, history, restore.

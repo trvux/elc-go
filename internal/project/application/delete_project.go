@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/project/domain"
+	"github.com/u-huey/elc-go/internal/project/domain"
 )
 
 // DeleteProject soft-deletes only the projects row — the old TS delete()

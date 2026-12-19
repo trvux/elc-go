@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/group/domain"
 )
 
 func CreateGroup(ctx context.Context, repo domain.GroupRepository, input domain.CreateGroupInput) (*domain.Group, error) {

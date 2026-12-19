@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/project-type/domain"
+	"github.com/u-huey/elc-go/internal/project-type/domain"
 )
 
 func CreateProjectType(ctx context.Context, repo domain.ProjectTypeRepository, input domain.CreateProjectTypeInput) (*domain.ProjectType, error) {

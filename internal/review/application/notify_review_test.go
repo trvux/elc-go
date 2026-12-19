@@ -10,7 +10,7 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/review/domain"
+	"github.com/u-huey/elc-go/internal/review/domain"
 )
 
 type fakeChat struct {

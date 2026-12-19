@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 type errorResponse struct {

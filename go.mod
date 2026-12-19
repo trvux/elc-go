@@ -1,4 +1,4 @@
-module github.com/trvux/elc-go
+module github.com/u-huey/elc-go
 
 go 1.26.0
 

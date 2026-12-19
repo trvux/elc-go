@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/platform/db"
-	"github.com/trvux/elc-go/internal/service/domain"
+	"github.com/u-huey/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/service/domain"
 )
 
 // Run explicitly with: go test -tags=integration ./internal/service/infrastructure/...

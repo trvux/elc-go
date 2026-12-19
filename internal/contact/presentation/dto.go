@@ -1,6 +1,6 @@
 package presentation
 
-import "github.com/trvux/elc-go/internal/contact/domain"
+import "github.com/u-huey/elc-go/internal/contact/domain"
 
 // contactResponse is what the client sees over HTTP. It is intentionally
 // separate from domain.Contact — the entity's private fields are exposed

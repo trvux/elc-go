@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/redirect/application"
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/redirect/application"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 // Routing 1.7 (elc-temp#70): hand edits go to a draft, a publish is a version,

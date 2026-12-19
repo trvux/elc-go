@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 // resolveTarget follows redirects starting at `to` until it reaches a path that

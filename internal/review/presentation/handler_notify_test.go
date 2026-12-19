@@ -10,7 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/review/domain"
+	"github.com/u-huey/elc-go/internal/review/domain"
 )
 
 type memRepo struct{ domain.ReviewRepository }

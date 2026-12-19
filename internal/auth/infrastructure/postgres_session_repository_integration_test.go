@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 func TestPostgresSessionRepository_CRUD(t *testing.T) {

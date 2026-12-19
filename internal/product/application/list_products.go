@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // ListProducts is a thin passthrough to repo.GetAll — bare paginated listing,

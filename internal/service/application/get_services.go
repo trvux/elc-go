@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/service/domain"
+	"github.com/u-huey/elc-go/internal/service/domain"
 )
 
 func GetServices(ctx context.Context, repo domain.ServiceRepository, filter domain.ServiceFilter) ([]*domain.ServiceWithRelations, error) {

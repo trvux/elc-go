@@ -9,8 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/platform/zalobot"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/zalobot"
 )
 
 // Why somebody is on a channel's list. env: written in the server's .env (ADMIN_EMAILS,

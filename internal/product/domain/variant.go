@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // Variant stock status — replaces products.stock_status's free-text label

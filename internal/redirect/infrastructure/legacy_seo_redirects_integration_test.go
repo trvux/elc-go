@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 // The old URLs Googlebot still asked for while nginx answered 410 (migration 000008).

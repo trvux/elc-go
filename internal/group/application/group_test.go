@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/group/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 func TestCreateGroup(t *testing.T) {

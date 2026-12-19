@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	"github.com/trvux/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 // Exercises the export filters (date range, selected ids) against real

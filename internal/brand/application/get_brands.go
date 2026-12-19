@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/brand/domain"
+	"github.com/u-huey/elc-go/internal/brand/domain"
 )
 
 func GetBrands(ctx context.Context, repo domain.BrandRepository, filter domain.BrandFilter) ([]*domain.Brand, error) {

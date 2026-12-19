@@ -51,7 +51,7 @@ Không làm hoặc trùng thì đóng issue kèm lý do. Chỉ thêm label mới
 
 ## Chuyển sang giao diện mới: merge từng phần
 
-Chốt 08/12/2026, theo dõi ở trvux/elc-temp#171.
+Chốt 08/12/2026, theo dõi ở u-huey/elc-temp#171.
 
 - Không giữ nhánh dài chờ làm xong hết. Mỗi trang admin xong là một PR nhỏ merge vào `main`, sau công tắc theo người dùng: bật cho chủ dự án trước, trang cũ vẫn chạy cho người khác.
 - API đổi hành vi phải tương thích ngược: giao diện mới bật bằng header, client cũ không đổi. Nhờ vậy PR merge ngay, không xếp hàng chờ giao diện.

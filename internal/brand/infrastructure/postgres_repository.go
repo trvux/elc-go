@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/brand/domain"
+	"github.com/u-huey/elc-go/internal/brand/domain"
 )
 
 type PostgresBrandRepository struct {

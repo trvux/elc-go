@@ -41,7 +41,7 @@ Giữ 410 theo danh sách sống và giữ ngưỡng: ít đổi hành vi, nhưn
 ## Kèm theo
 - Bản lưu bảng nằm ngoài thư mục deploy (`rsync --delete` xoá), ví dụ `/var/lib/elc-routing/`.
 - `/agent-md`: xem "Sửa đổi: router đầy đủ".
-- `elc-temp` chạy test TypeScript trong CI trước bước 0.2 (trvux/elc-temp#75).
+- `elc-temp` chạy test TypeScript trong CI trước bước 0.2 (u-huey/elc-temp#75).
 
 ## Sửa đổi: đường dẫn trùng (chủ dự án duyệt 2026-12-06)
 Khoá tra gộp nhiều cách viết của một đường dẫn (NFC, NFD, `%XX`), còn Go chỉ gộp `/` cuối. Từ chối mọi khoá trùng thì một cặp như vậy làm Next kẹt ở bảng cũ.
@@ -57,16 +57,16 @@ Xét theo thứ tự:
 
 Đích trong site được so theo khoá tra, đích ngoài site so nguyên chuỗi. Một khoá có dòng `live` thì các redirect của nó không còn được xét, kể cả khi chúng khác đích.
 
-Ngày duyệt, production có 8 cặp NFD/NFC (trvux/elc-temp#82), cùng trạng thái, cùng đích.
+Ngày duyệt, production có 8 cặp NFD/NFC (u-huey/elc-temp#82), cùng trạng thái, cùng đích.
 
 ## Bản gửi: redirect nào được gửi (chủ dự án duyệt 2026-12-06)
 Go không gửi redirect vòng, chuỗi quá 10 bước, hoặc redirect có đích là trang `urls` biết không đang sống. Đường dẫn nguồn của redirect bị bỏ mà không còn dòng nào khác (và không phải trang tĩnh) thì Next trả 404; còn dòng `gone` cùng đường dẫn thì trả 410.
 
-Go so đường dẫn theo chuỗi sau khi bỏ `/` cuối. Đích viết cách khác (NFC/NFD, `%XX`, có `?` hay `#`) bị coi là trang `urls` không biết nên vẫn được gửi. Vì vậy Next chỉ 308 khi đích, tra theo khoá tra, là trang live, trang tĩnh hoặc URL ngoài (AC của trvux/elc-temp#73).
+Go so đường dẫn theo chuỗi sau khi bỏ `/` cuối. Đích viết cách khác (NFC/NFD, `%XX`, có `?` hay `#`) bị coi là trang `urls` không biết nên vẫn được gửi. Vì vậy Next chỉ 308 khi đích, tra theo khoá tra, là trang live, trang tĩnh hoặc URL ngoài (AC của u-huey/elc-temp#73).
 
 Bản gửi chưa mang lý do bỏ. Trang kiểm URL (bước 1.4) muốn giải thích thì phải bổ sung.
 
-## Sửa đổi: router đầy đủ (chủ dự án giao Opus quyết 2026-12-06, trvux/elc-temp#73)
+## Sửa đổi: router đầy đủ (chủ dự án giao Opus quyết 2026-12-06, u-huey/elc-temp#73)
 | Chuyện | Chốt |
 |---|---|
 | Chế độ | `ROUTING=off` không làm gì; `enforce` trả 308, 410, 404 dò quét; giá trị khác chỉ ghi log. `enforce` bật ở bước 1.5 |

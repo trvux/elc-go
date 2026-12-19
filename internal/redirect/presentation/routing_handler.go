@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/redirect/application"
+	"github.com/u-huey/elc-go/internal/redirect/application"
 )
 
 // RegisterRoutingRoutes mounts the stream the web app takes its routing table from.

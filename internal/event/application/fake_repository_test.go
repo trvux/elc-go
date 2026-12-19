@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/trvux/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/event/domain"
 )
 
 type fakeEventRepository struct {

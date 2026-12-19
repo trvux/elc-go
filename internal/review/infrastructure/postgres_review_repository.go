@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/review/domain"
+	"github.com/u-huey/elc-go/internal/review/domain"
 )
 
 // PostgresReviewRepository implements domain.ReviewRepository against the

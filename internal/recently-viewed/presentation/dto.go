@@ -3,7 +3,7 @@ package presentation
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/recently-viewed/domain"
+	"github.com/u-huey/elc-go/internal/recently-viewed/domain"
 )
 
 type productSummaryResponse struct {

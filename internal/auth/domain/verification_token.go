@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 type TokenPurpose string

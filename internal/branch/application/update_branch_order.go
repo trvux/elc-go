@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/branch/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/branch/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 func UpdateBranchOrder(ctx context.Context, repo domain.BranchRepository, id string, orderIndex int) error {

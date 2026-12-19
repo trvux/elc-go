@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/group/domain"
 )
 
 func GetGroups(ctx context.Context, repo domain.GroupRepository, filter domain.GroupFilter) ([]*domain.Group, error) {

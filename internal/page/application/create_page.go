@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/page/domain"
+	"github.com/u-huey/elc-go/internal/page/domain"
 )
 
 func CreatePage(ctx context.Context, repo domain.PageRepository, input domain.CreatePageInput) (*domain.Page, error) {

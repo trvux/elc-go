@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/category/domain"
+	"github.com/u-huey/elc-go/internal/category/domain"
 )
 
 type fakeCategoryRepository struct {

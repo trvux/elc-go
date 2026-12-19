@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/zalobot"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/zalobot"
 )
 
 const adapterToken = "SECRET-TOKEN-123"

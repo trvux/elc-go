@@ -11,8 +11,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	attributedomain "github.com/trvux/elc-go/internal/attribute/domain"
-	"github.com/trvux/elc-go/internal/product/domain"
+	attributedomain "github.com/u-huey/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // noAttrs: no category-scoped attribute rules, so edits always validate.

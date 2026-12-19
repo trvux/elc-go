@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 func seedClickLead(t *testing.T, repo *fakeInquiryRepository) *domain.Inquiry {

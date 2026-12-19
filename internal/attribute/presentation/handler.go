@@ -6,10 +6,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/attribute/application"
-	"github.com/trvux/elc-go/internal/attribute/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/attribute/application"
+	"github.com/u-huey/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 type AttributeDefinitionHandler struct {

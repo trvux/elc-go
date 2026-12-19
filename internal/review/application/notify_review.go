@@ -9,7 +9,7 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/review/domain"
+	"github.com/u-huey/elc-go/internal/review/domain"
 )
 
 // Chat is the private chat staff linked themselves to (the Zalo bot) and who may be told.

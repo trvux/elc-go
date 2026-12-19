@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/hp-page/domain"
+	"github.com/u-huey/elc-go/internal/hp-page/domain"
 )
 
 func GetHpPages(ctx context.Context, repo domain.HpPageRepository, filter domain.HpPageFilter) ([]*domain.HpPage, error) {

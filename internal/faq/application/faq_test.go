@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/faq/domain"
+	"github.com/u-huey/elc-go/internal/faq/domain"
 )
 
 func TestCreateFAQ_CreatesPublishedByDefault(t *testing.T) {

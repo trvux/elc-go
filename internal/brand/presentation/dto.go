@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/trvux/elc-go/internal/brand/domain"
+	"github.com/u-huey/elc-go/internal/brand/domain"
 )
 
 type brandResponse struct {

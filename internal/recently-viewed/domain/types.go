@@ -3,7 +3,7 @@ package domain
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // ProductSummary is a lightweight, read-only reference to a product —

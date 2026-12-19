@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/trvux/elc-go/internal/page/domain"
+	"github.com/u-huey/elc-go/internal/page/domain"
 )
 
 type PageDTO struct {

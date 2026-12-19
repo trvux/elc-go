@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/review/domain"
+	"github.com/u-huey/elc-go/internal/review/domain"
 )
 
 // CreateReview persists a star rating/comment submitted from the public

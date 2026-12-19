@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/contact/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/contact/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 func UpdateContact(ctx context.Context, repo domain.ContactRepository, input domain.UpdateContactInput) (*domain.Contact, error) {

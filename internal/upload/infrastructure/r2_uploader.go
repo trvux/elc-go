@@ -9,7 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 
-	"github.com/trvux/elc-go/internal/upload/domain"
+	"github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 // R2Uploader stores files in a Cloudflare R2 bucket via its S3-compatible

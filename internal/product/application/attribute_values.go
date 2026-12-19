@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
-	attributedomain "github.com/trvux/elc-go/internal/attribute/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/product/domain"
+	attributedomain "github.com/u-huey/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // validateAttributeValues enforces two rules cutting across TRA-15/TRA-18:

@@ -18,8 +18,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	uploaddomain "github.com/trvux/elc-go/internal/upload/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	uploaddomain "github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 // memStore is an in-memory FileStore that records what it was given.

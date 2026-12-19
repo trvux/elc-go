@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/trvux/elc-go/internal/contentvar/application"
-	"github.com/trvux/elc-go/internal/contentvar/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/contentvar/application"
+	"github.com/u-huey/elc-go/internal/contentvar/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 type ContentVarHandler struct {

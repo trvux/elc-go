@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/attribute/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 func UpdateAttributeDefinition(ctx context.Context, repo domain.AttributeDefinitionRepository, input domain.UpdateAttributeDefinitionInput) (*domain.AttributeDefinition, error) {

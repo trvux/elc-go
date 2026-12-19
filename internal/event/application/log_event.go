@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/event/domain"
 )
 
 func LogEvent(ctx context.Context, repo domain.EventRepository, input domain.CreateEventInput) error {

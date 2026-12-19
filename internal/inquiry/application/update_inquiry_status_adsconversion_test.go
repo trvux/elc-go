@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 func seedInquiryWithGAClientID(t *testing.T, repo *fakeInquiryRepository, gaClientID string) *domain.Inquiry {

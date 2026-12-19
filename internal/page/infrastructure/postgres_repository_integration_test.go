@@ -10,8 +10,8 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"github.com/trvux/elc-go/internal/page/domain"
-	"github.com/trvux/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/page/domain"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 func TestPostgresPageRepository_CRUD(t *testing.T) {

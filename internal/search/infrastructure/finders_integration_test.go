@@ -12,7 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	search "github.com/trvux/elc-go/internal/search/domain"
+	search "github.com/u-huey/elc-go/internal/search/domain"
 )
 
 // One rolled-back transaction. Every row carries "zzq" so real content never matches.

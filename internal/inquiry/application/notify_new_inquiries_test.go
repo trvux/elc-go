@@ -14,9 +14,9 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	"github.com/trvux/elc-go/internal/platform/mailhtml"
-	"github.com/trvux/elc-go/internal/platform/zalobot"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/platform/mailhtml"
+	"github.com/u-huey/elc-go/internal/platform/zalobot"
 )
 
 type fakeQueue struct {

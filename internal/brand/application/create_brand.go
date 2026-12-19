@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/brand/domain"
+	"github.com/u-huey/elc-go/internal/brand/domain"
 )
 
 func CreateBrand(ctx context.Context, repo domain.BrandRepository, input domain.CreateBrandInput) (*domain.Brand, error) {

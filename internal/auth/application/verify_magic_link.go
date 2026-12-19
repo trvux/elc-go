@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/subtle"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // magicLinkMaxAttempts locks a magic link's token out after this many wrong

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/trvux/elc-go/internal/upload/domain"
+	"github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 // SelfTestFileStore proves the private store really works with the credentials it was given:

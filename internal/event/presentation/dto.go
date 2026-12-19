@@ -1,6 +1,6 @@
 package presentation
 
-import "github.com/trvux/elc-go/internal/event/domain"
+import "github.com/u-huey/elc-go/internal/event/domain"
 
 // createEventRequest is the public tracking-beacon payload.
 type createEventRequest struct {

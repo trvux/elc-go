@@ -13,11 +13,11 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/inquiry/application"
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	uploaddomain "github.com/trvux/elc-go/internal/upload/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/application"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	uploaddomain "github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 const (

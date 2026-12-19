@@ -7,11 +7,11 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/auth/application"
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/platform/ratelimit"
+	"github.com/u-huey/elc-go/internal/auth/application"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/ratelimit"
 )
 
 const refreshCookieName = "refresh_token"
@@ -26,7 +26,7 @@ type AuthHandler struct {
 	googleAuth  domain.GoogleAuthenticator
 	issuer      domain.TokenIssuer
 	emailSender domain.EmailSender
-	adminRoles map[string]domain.Role
+	adminRoles  map[string]domain.Role
 
 	accessTokenTTL time.Duration
 	// secureCookies must be true in production (HTTPS) — the Secure flag

@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/project/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/project/domain"
 )
 
 func UpdateProjectOrder(ctx context.Context, repo domain.ProjectRepository, id string, orderIndex int) error {

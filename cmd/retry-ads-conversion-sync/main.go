@@ -17,9 +17,9 @@ import (
 
 	"github.com/joho/godotenv"
 
-	adsconversioninfra "github.com/trvux/elc-go/internal/adsconversion/infrastructure"
-	inquiryinfra "github.com/trvux/elc-go/internal/inquiry/infrastructure"
-	"github.com/trvux/elc-go/internal/platform/db"
+	adsconversioninfra "github.com/u-huey/elc-go/internal/adsconversion/infrastructure"
+	inquiryinfra "github.com/u-huey/elc-go/internal/inquiry/infrastructure"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 func main() {

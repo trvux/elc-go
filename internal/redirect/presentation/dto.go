@@ -3,7 +3,7 @@ package presentation
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 type redirectResponse struct {

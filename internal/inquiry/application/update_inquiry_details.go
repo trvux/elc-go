@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // UpdateInquiryDetailsInput is the admin-only payload for PATCH

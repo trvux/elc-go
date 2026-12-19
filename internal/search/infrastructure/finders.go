@@ -10,8 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	productinfra "github.com/trvux/elc-go/internal/product/infrastructure"
-	search "github.com/trvux/elc-go/internal/search/domain"
+	productinfra "github.com/u-huey/elc-go/internal/product/infrastructure"
+	search "github.com/u-huey/elc-go/internal/search/domain"
 )
 
 type querier interface {

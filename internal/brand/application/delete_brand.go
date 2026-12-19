@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/brand/domain"
+	"github.com/u-huey/elc-go/internal/brand/domain"
 )
 
 // DeleteBrand soft-deletes the brand row only — it does not cascade into

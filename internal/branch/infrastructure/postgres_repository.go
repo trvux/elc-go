@@ -11,8 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/branch/domain"
-	"github.com/trvux/elc-go/internal/platform/media"
+	"github.com/u-huey/elc-go/internal/branch/domain"
+	"github.com/u-huey/elc-go/internal/platform/media"
 )
 
 type PostgresBranchRepository struct {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 // inquiryResponse is what the admin panel sees over HTTP — separate from

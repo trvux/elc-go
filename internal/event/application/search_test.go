@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/event/domain"
 )
 
 func logSearch(t *testing.T, term string, results int) []*domain.Event {

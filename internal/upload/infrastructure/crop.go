@@ -11,7 +11,7 @@ import (
 
 	"github.com/kovidgoyal/imaging"
 
-	"github.com/trvux/elc-go/internal/upload/domain"
+	"github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 // cropTargets are the additional aspect ratios Google's Merchant Listing

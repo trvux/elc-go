@@ -3,9 +3,9 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/category/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/seo"
+	"github.com/u-huey/elc-go/internal/category/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/seo"
 )
 
 func UpdateCategory(ctx context.Context, repo domain.CategoryRepository, input domain.UpdateCategoryInput) (*domain.Category, error) {

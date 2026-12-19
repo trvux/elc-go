@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/platform/db"
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // #99: a PUT that read the product while it was proposed must not drag it back

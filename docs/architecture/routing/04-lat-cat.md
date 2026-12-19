@@ -42,4 +42,4 @@ Cảnh báo web sập và đầy đĩa vẫn ở elc-go#9, nên dùng chung đư
 - AC chỉ kiểm được trên server (nginx, pm2) thì ghi lệnh kiểm và kết quả thật.
 - PR liệt kê từng AC kèm test hoặc lệnh đã kiểm. Còn AC chưa đạt thì chưa merge.
 
-Trạng thái từng bước: trvux/elc-temp#64 (cập nhật bằng `python3 lat-cat.py`).
+Trạng thái từng bước: u-huey/elc-temp#64 (cập nhật bằng `python3 lat-cat.py`).

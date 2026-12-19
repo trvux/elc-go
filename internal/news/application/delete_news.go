@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/news/domain"
+	"github.com/u-huey/elc-go/internal/news/domain"
 )
 
 func DeleteNews(ctx context.Context, repo domain.NewsRepository, id string) error {

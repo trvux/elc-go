@@ -12,8 +12,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/group/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // mapSlugConflict turns a duplicate slug among active groups (unique index, SQLSTATE 23505)

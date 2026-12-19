@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 func baseCreateInput() domain.CreateProductInput {

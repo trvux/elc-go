@@ -20,9 +20,9 @@ import (
 
 	"github.com/joho/godotenv"
 
-	authdomain "github.com/trvux/elc-go/internal/auth/domain"
-	authinfra "github.com/trvux/elc-go/internal/auth/infrastructure"
-	"github.com/trvux/elc-go/internal/platform/db"
+	authdomain "github.com/u-huey/elc-go/internal/auth/domain"
+	authinfra "github.com/u-huey/elc-go/internal/auth/infrastructure"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 func main() {

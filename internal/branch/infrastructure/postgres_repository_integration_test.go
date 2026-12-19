@@ -10,8 +10,8 @@ import (
 
 	"github.com/joho/godotenv"
 
-	"github.com/trvux/elc-go/internal/branch/domain"
-	"github.com/trvux/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/branch/domain"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 // Run explicitly with: go test -tags=integration ./internal/branch/infrastructure/...

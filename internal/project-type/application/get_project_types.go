@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/project-type/domain"
+	"github.com/u-huey/elc-go/internal/project-type/domain"
 )
 
 func GetProjectTypes(ctx context.Context, repo domain.ProjectTypeRepository, filter domain.ProjectTypeFilter) ([]*domain.ProjectTypeWithCategories, error) {

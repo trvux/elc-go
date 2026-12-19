@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/project/domain"
+	"github.com/u-huey/elc-go/internal/project/domain"
 )
 
 // fakeProjectRepository is an in-memory stand-in used only to exercise

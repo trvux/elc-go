@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	attributedomain "github.com/trvux/elc-go/internal/attribute/domain"
-	"github.com/trvux/elc-go/internal/product/domain"
+	attributedomain "github.com/u-huey/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // fakeAttributeDefinitionRepository is a minimal stand-in for

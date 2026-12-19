@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/attribute/domain"
 )
 
 func CreateAttributeDefinition(ctx context.Context, repo domain.AttributeDefinitionRepository, input domain.CreateAttributeDefinitionInput) (*domain.AttributeDefinition, error) {

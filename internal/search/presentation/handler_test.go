@@ -9,8 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/search/application"
-	search "github.com/trvux/elc-go/internal/search/domain"
+	"github.com/u-huey/elc-go/internal/search/application"
+	search "github.com/u-huey/elc-go/internal/search/domain"
 )
 
 type stubFinder struct{ hits []search.Hit }
