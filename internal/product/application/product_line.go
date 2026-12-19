@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 func ListProductLines(ctx context.Context, repo domain.ProductLineRepository, brandID *string, includeDeleted bool) ([]*domain.ProductLine, error) {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/auth/domain"
 )
 
 // fakeZaloBot hands out queued updates one per call. The queue stands for messages that arrive

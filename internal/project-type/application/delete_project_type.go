@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/project-type/domain"
+	"github.com/u-huey/elc-go/internal/project-type/domain"
 )
 
 // DeleteProjectType soft-deletes the project type, nulls out project_type_id

@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // UnarchiveProduct re-lists a discontinued product back to published

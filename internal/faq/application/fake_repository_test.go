@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/trvux/elc-go/internal/faq/domain"
+	"github.com/u-huey/elc-go/internal/faq/domain"
 )
 
 type fakeFAQRepository struct {

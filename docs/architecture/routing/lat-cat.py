@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Ghi bảng tiến độ vào issue trvux/elc-temp#64 từ trạng thái issue và PR. Chạy: python3 lat-cat.py"""
+"""Ghi bảng tiến độ vào issue u-huey/elc-temp#64 từ trạng thái issue và PR. Chạy: python3 lat-cat.py"""
 import json, subprocess
 
-GO, WEB = "trvux/elc-go", "trvux/elc-temp"
+GO, WEB = "u-huey/elc-go", "u-huey/elc-temp"
 LAYERS = ["Database", "Go API", "Next router", "Trang, admin", "Server"]
 # mã bước: (tên, repo, issue, các tầng chạm tới)
 STEPS = {

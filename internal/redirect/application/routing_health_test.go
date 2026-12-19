@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 const grace = 40 * time.Millisecond

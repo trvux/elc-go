@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/contact/domain"
+	"github.com/u-huey/elc-go/internal/contact/domain"
 )
 
 func TestGetContacts(t *testing.T) {

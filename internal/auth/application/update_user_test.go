@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/auth/domain"
 )
 
 func TestUpdateUser_ChangeRole(t *testing.T) {

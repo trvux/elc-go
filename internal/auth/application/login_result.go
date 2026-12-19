@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // LoginResult is what every login path (Google, magic link, refresh) hands

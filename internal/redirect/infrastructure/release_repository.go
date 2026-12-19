@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 // Routing 1.7 (elc-temp#70): draft, versions and history (migration 000009).

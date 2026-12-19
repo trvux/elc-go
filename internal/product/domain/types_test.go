@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/titlealign"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/titlealign"
 )
 
 func newTestProduct(t *testing.T) *Product {

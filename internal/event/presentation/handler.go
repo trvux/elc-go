@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/trvux/elc-go/internal/event/application"
-	"github.com/trvux/elc-go/internal/event/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/platform/ratelimit"
+	"github.com/u-huey/elc-go/internal/event/application"
+	"github.com/u-huey/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/ratelimit"
 )
 
 type EventHandler struct {

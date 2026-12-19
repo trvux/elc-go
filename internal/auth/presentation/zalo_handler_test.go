@@ -15,9 +15,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
-	"github.com/trvux/elc-go/internal/auth/application"
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/auth/application"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 // tokens: the bearer string is the role, the user id is "u-<role>".

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/branch/domain"
+	"github.com/u-huey/elc-go/internal/branch/domain"
 )
 
 type fakeBranchRepository struct {

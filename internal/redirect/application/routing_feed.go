@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/trvux/elc-go/internal/redirect/domain"
+	"github.com/u-huey/elc-go/internal/redirect/domain"
 )
 
 // Snapshot is the whole routing table at one moment.

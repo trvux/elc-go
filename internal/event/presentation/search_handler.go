@@ -6,9 +6,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	authdomain "github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/event/domain"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	authdomain "github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 const (

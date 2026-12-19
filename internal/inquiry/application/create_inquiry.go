@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 // CreateInquiry persists a lead submitted from the public site.

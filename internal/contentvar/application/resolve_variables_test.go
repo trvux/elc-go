@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/contentvar/domain"
-	productdomain "github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/contentvar/domain"
+	productdomain "github.com/u-huey/elc-go/internal/product/domain"
 )
 
 type captureRepo struct {

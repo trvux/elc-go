@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 
-	branddomain "github.com/trvux/elc-go/internal/brand/domain"
-	categorydomain "github.com/trvux/elc-go/internal/category/domain"
-	"github.com/trvux/elc-go/internal/contentvar/domain"
-	groupdomain "github.com/trvux/elc-go/internal/group/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	productdomain "github.com/trvux/elc-go/internal/product/domain"
+	branddomain "github.com/u-huey/elc-go/internal/brand/domain"
+	categorydomain "github.com/u-huey/elc-go/internal/category/domain"
+	"github.com/u-huey/elc-go/internal/contentvar/domain"
+	groupdomain "github.com/u-huey/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	productdomain "github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // Resolver batch-resolves content variables against the live catalog.

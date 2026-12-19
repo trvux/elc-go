@@ -7,10 +7,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/project-type/application"
-	"github.com/trvux/elc-go/internal/project-type/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/project-type/application"
+	"github.com/u-huey/elc-go/internal/project-type/domain"
 )
 
 type ProjectTypeHandler struct {

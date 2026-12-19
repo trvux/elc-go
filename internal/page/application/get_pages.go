@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/page/domain"
+	"github.com/u-huey/elc-go/internal/page/domain"
 )
 
 func GetPages(ctx context.Context, repo domain.PageRepository, filter domain.PageFilter) ([]*domain.Page, error) {

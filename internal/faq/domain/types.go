@@ -4,7 +4,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // OwnerType names which kind of page a FAQ belongs to — the polymorphic

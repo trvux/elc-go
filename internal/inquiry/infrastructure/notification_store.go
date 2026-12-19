@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 var _ domain.NotificationStore = (*PostgresInquiryRepository)(nil)

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9._]+$`)

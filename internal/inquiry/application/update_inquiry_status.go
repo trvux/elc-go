@@ -5,9 +5,9 @@ import (
 
 	"go.uber.org/zap"
 
-	adsconversiondomain "github.com/trvux/elc-go/internal/adsconversion/domain"
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	adsconversiondomain "github.com/u-huey/elc-go/internal/adsconversion/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 type UpdateInquiryStatusInput struct {

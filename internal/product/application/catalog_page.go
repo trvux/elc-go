@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 func GetCatalogPage(ctx context.Context, repo domain.CatalogPageRepository) (*domain.CatalogPage, error) {

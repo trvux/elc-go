@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // TestRejectProduct_RecordsHistory: every rejection appends one history row

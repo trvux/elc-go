@@ -3,9 +3,9 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/hp-page/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/seo"
+	"github.com/u-huey/elc-go/internal/hp-page/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/seo"
 )
 
 func UpdateHpPage(ctx context.Context, repo domain.HpPageRepository, input domain.UpdateHpPageInput) (*domain.HpPage, error) {

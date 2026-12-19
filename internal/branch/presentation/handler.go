@@ -7,10 +7,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/branch/application"
-	"github.com/trvux/elc-go/internal/branch/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/branch/application"
+	"github.com/u-huey/elc-go/internal/branch/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 type BranchHandler struct {

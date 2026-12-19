@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/branch/domain"
+	"github.com/u-huey/elc-go/internal/branch/domain"
 )
 
 func GetBranches(ctx context.Context, repo domain.BranchRepository, filter domain.BranchFilter) ([]*domain.Branch, error) {

@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/category/domain"
+	"github.com/u-huey/elc-go/internal/category/domain"
 )
 
 func CreateCategory(ctx context.Context, repo domain.CategoryRepository, input domain.CreateCategoryInput) (*domain.Category, error) {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/trvux/elc-go/internal/contact/domain"
+	"github.com/u-huey/elc-go/internal/contact/domain"
 )
 
 // fakeContactRepository is an in-memory stand-in for PostgresContactRepository,

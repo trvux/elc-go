@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"strings"
 
-	attributedomain "github.com/trvux/elc-go/internal/attribute/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/product/domain"
+	attributedomain "github.com/u-huey/elc-go/internal/attribute/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 // Editor is who is saving an edit: their user ID (empty = unknown) and

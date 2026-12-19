@@ -9,7 +9,7 @@ import (
 
 	"go.uber.org/zap"
 
-	search "github.com/trvux/elc-go/internal/search/domain"
+	search "github.com/u-huey/elc-go/internal/search/domain"
 )
 
 type Service struct {

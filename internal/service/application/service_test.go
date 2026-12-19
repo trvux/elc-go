@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/service/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/service/domain"
 )
 
 func ptrStr(v string) *string { return &v }

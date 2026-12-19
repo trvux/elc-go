@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/news/domain"
+	"github.com/u-huey/elc-go/internal/news/domain"
 )
 
 func CreateNews(ctx context.Context, repo domain.NewsRepository, input domain.CreateNewsInput) (*domain.News, error) {

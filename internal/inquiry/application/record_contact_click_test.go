@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 func TestRecordContactClick_CreatesNewLead(t *testing.T) {

@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/faq/domain"
+	"github.com/u-huey/elc-go/internal/faq/domain"
 )
 
 func GetFAQsByOwner(ctx context.Context, repo domain.FAQRepository, filter domain.FAQFilter) ([]*domain.FAQ, error) {

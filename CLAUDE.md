@@ -11,7 +11,7 @@ Làm theo [CONTRIBUTING.md](CONTRIBUTING.md). Thêm:
 
 Áp dụng khi chạm tới slug, đường dẫn, redirect, 308/410, bảng `urls`, `proxy.ts`, route trong `app/`, trigger URL, nginx, sitemap, noindex.
 
-Đọc trước khi sửa: `docs/architecture/routing/` (thiết kế, ba ADR; ADR 0003 sửa một phần thiết kế). Việc theo lát và tiến độ: trvux/elc-temp#64.
+Đọc trước khi sửa: `docs/architecture/routing/` (thiết kế, ba ADR; ADR 0003 sửa một phần thiết kế). Việc theo lát và tiến độ: u-huey/elc-temp#64.
 
 1. Một nguồn sự thật: bảng `urls`. Không thêm danh sách URL hay redirect ở nơi khác.
 2. Trùng đường dẫn giữa các nội dung do database chặn; route của code thắng trong Next (database không biết route của code). Kiểm ở form hay API chỉ để báo sớm.

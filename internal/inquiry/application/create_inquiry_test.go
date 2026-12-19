@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 func TestCreateInquiry(t *testing.T) {

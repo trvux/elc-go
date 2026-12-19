@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/contact/domain"
+	"github.com/u-huey/elc-go/internal/contact/domain"
 )
 
 // PostgresContactRepository implements domain.ContactRepository against the

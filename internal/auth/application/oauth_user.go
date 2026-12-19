@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 // resolveOAuthUser finds or creates the user behind an email proven by

@@ -3,7 +3,7 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/contact/domain"
+	"github.com/u-huey/elc-go/internal/contact/domain"
 )
 
 func CreateContact(ctx context.Context, repo domain.ContactRepository, input domain.CreateContactInput) (*domain.Contact, error) {

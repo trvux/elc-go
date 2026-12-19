@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/oauth2"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/auth/domain"
 )
 
 // GoogleOAuthClient implements domain.GoogleAuthenticator against Google's

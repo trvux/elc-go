@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/page/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/page/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 func UpdatePage(ctx context.Context, repo domain.PageRepository, input domain.UpdatePageInput) (*domain.Page, error) {

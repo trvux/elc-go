@@ -3,7 +3,7 @@ package presentation
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/faq/domain"
+	"github.com/u-huey/elc-go/internal/faq/domain"
 )
 
 type faqResponse struct {

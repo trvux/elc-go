@@ -10,7 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/project-type/domain"
+	"github.com/u-huey/elc-go/internal/project-type/domain"
 )
 
 type PostgresProjectTypeRepository struct {

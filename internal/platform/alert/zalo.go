@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/zalobot"
+	"github.com/u-huey/elc-go/internal/platform/zalobot"
 )
 
 // Recipients says who gets an alert right now: ALERT_ZALO_CHAT_IDS plus the admins who linked

@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/platform/ratelimit"
-	"github.com/trvux/elc-go/internal/recently-viewed/application"
-	"github.com/trvux/elc-go/internal/recently-viewed/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/ratelimit"
+	"github.com/u-huey/elc-go/internal/recently-viewed/application"
+	"github.com/u-huey/elc-go/internal/recently-viewed/domain"
 )
 
 type RecentlyViewedHandler struct {

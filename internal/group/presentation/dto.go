@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/trvux/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/group/domain"
 )
 
 type groupResponse struct {

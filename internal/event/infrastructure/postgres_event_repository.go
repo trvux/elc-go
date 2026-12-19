@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/event/domain"
 )
 
 type PostgresEventRepository struct {

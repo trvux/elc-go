@@ -3,7 +3,7 @@ package application
 import (
 	"testing"
 
-	"github.com/trvux/elc-go/internal/product/domain"
+	"github.com/u-huey/elc-go/internal/product/domain"
 )
 
 func TestResolveDefaultVariant_SingleVariantAlwaysDefaulted(t *testing.T) {

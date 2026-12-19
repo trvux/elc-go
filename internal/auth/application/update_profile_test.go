@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/auth/domain"
 )
 
 func TestUpdateProfile_ChangeNameAndAvatar(t *testing.T) {
@@ -13,7 +13,7 @@ func TestUpdateProfile_ChangeNameAndAvatar(t *testing.T) {
 
 	user := seedActiveUser(t, userRepo, "tranvux", "tranvux@example.com", domain.RoleUser)
 
-	name := "Trần Vũ"
+	name := "Huey"
 	avatar := "https://cdn.example.com/avatars/tranvux.webp"
 	updated, err := UpdateProfile(ctx, userRepo, user, UpdateProfileInput{Name: &name, AvatarURL: &avatar})
 	if err != nil {

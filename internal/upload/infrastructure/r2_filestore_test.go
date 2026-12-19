@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/upload/domain"
+	"github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 // fakeS3 speaks just enough of the S3 path-style API (PUT, HEAD, DELETE) for the real AWS

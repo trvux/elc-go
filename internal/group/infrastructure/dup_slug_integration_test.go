@@ -10,9 +10,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/group/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/db"
+	"github.com/u-huey/elc-go/internal/group/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/db"
 )
 
 // After routing 1.9 a duplicate group slug is SQLSTATE 23505 on the unique index (not trigger P0001); it must still be a 409.

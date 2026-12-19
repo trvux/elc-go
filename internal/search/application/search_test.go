@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	search "github.com/trvux/elc-go/internal/search/domain"
+	search "github.com/u-huey/elc-go/internal/search/domain"
 )
 
 type fakeFinder struct {

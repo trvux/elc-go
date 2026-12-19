@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/news/domain"
+	"github.com/u-huey/elc-go/internal/news/domain"
 )
 
 // fakeNewsRepository is an in-memory stand-in used only to exercise

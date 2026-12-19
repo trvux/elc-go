@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 // maxAttachmentBytes mirrors internal/upload's cap — the client downsizes

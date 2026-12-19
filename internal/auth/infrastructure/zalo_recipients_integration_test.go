@@ -13,7 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/auth/domain"
 )
 
 // zaloPool refuses to run unless the database is named *_test AND ZALO_TEST_DESTRUCTIVE=1 is

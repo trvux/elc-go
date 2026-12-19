@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/trvux/elc-go/internal/event/domain"
+	"github.com/u-huey/elc-go/internal/event/domain"
 )
 
 func TestLogEvent(t *testing.T) {

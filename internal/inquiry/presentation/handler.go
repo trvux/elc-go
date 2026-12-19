@@ -10,13 +10,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 
-	adsconversiondomain "github.com/trvux/elc-go/internal/adsconversion/domain"
-	"github.com/trvux/elc-go/internal/inquiry/application"
-	"github.com/trvux/elc-go/internal/inquiry/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/httpserver"
-	"github.com/trvux/elc-go/internal/platform/ratelimit"
-	uploaddomain "github.com/trvux/elc-go/internal/upload/domain"
+	adsconversiondomain "github.com/u-huey/elc-go/internal/adsconversion/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/application"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/ratelimit"
+	uploaddomain "github.com/u-huey/elc-go/internal/upload/domain"
 )
 
 // InquiryHandler is the composition root for the inquiry module.

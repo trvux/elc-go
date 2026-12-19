@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/trvux/elc-go/internal/inquiry/domain"
+	"github.com/u-huey/elc-go/internal/inquiry/domain"
 )
 
 // fakeInquiryRepository is an in-memory stand-in for

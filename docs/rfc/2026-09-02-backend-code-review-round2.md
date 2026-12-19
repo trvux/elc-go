@@ -2,7 +2,7 @@
 
 - **Status**: Completed — 11/11 finding gốc đã fix (8 ở mục 10, 3 còn lại 3.5/3.7/3.10 fix ở mục 11-12 theo yêu cầu thiết kế lại thay vì bỏ qua), cộng 4 finding từ `/code-review high` lần 1 trên chính diff này (mục 13, đã fix hết). `go build ./...`, `go vet ./...`, `go test ./...` sạch sau mỗi bước. Review lần 2 (double-check sau khi fix 4 finding) không chạy được do hết session API limit (không phải do lỗi code) — đã push dựa trên review lần 1 + verify thủ công (build/test xanh, disable-rồi-test lại để xác nhận 2 test mới bắt đúng lỗi, chạy trực tiếp trên DB dev thật để xác nhận fix N+1 khớp hành vi cũ).
 - **Date bắt đầu**: 2026-09-02
-- **Tác giả**: Trần Vũ (với hỗ trợ Claude Code)
+- **Tác giả**: Huey (với hỗ trợ Claude Code)
 
 ## 1. Bối cảnh
 

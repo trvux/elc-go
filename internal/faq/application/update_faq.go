@@ -3,8 +3,8 @@ package application
 import (
 	"context"
 
-	"github.com/trvux/elc-go/internal/faq/domain"
-	"github.com/trvux/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/faq/domain"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
 )
 
 func UpdateFAQ(ctx context.Context, repo domain.FAQRepository, input domain.UpdateFAQInput) (*domain.FAQ, error) {

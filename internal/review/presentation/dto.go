@@ -3,7 +3,7 @@ package presentation
 import (
 	"time"
 
-	"github.com/trvux/elc-go/internal/review/domain"
+	"github.com/u-huey/elc-go/internal/review/domain"
 )
 
 type createReviewRequest struct {

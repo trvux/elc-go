@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/auth/domain"
 )
 
 // fakeUserRepository is an in-memory stand-in for the pgx repository, used

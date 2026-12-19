@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/trvux/elc-go/internal/auth/domain"
-	"github.com/trvux/elc-go/internal/platform/zalobot"
+	"github.com/u-huey/elc-go/internal/auth/domain"
+	"github.com/u-huey/elc-go/internal/platform/zalobot"
 )
 
 // ZaloBot adapts the shared Zalo client to the domain port, so auth does not import

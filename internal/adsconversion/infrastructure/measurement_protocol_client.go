@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/trvux/elc-go/internal/adsconversion/domain"
+	"github.com/u-huey/elc-go/internal/adsconversion/domain"
 )
 
 const measurementProtocolURL = "https://www.google-analytics.com/mp/collect"

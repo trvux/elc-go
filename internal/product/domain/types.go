@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/trvux/elc-go/internal/platform/apperr"
-	"github.com/trvux/elc-go/internal/platform/media"
-	"github.com/trvux/elc-go/internal/platform/seo"
-	"github.com/trvux/elc-go/internal/platform/titlealign"
+	"github.com/u-huey/elc-go/internal/platform/apperr"
+	"github.com/u-huey/elc-go/internal/platform/media"
+	"github.com/u-huey/elc-go/internal/platform/seo"
+	"github.com/u-huey/elc-go/internal/platform/titlealign"
 )
 
 // ImageAsset re-exports the shared media type so callers outside this

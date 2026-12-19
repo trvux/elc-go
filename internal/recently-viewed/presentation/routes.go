@@ -3,7 +3,7 @@ package presentation
 import (
 	"github.com/go-chi/chi/v5"
 
-	"github.com/trvux/elc-go/internal/platform/httpserver"
+	"github.com/u-huey/elc-go/internal/platform/httpserver"
 )
 
 // RegisterRoutes mounts the recently-viewed module's routes. Every route is

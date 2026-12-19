@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/trvux/elc-go/internal/service/domain"
+	"github.com/u-huey/elc-go/internal/service/domain"
 )
 
 type imageAssetDTO struct {
